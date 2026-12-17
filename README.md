@@ -126,7 +126,7 @@ flowchart TB
     subgraph Output["Monumentstatussen"]
         O1["Rijksmonument<br>bron: RCE en/of Kadaster"]
         O2["Beschermd Gezicht<br>bron: RCE"]
-        O3["Gemeentelijk Monument<br>bron: Kadaster"]
+        O3["Gemeentelijk Monument + akte<br>bron: Kadaster"]
         O4["Provinciaal Monument<br>bron: provincie"]
         O5["Voorbescherming rijksmonument<br>bron: Kadaster"]
     end
@@ -179,6 +179,7 @@ flowchart TB
     G3 --> P2
     G4 --> P2
     P0 -->|"GWA"| P3
+    K9 -->|"akte"| P3
 
     %% Provincies (alleen bevraagd als een adrespunt in NH of DR ligt)
     B2 --> P4
@@ -196,12 +197,12 @@ flowchart TB
 
 ### Bronlogica per Monumenttype
 
-| Monumenttype                      | Primaire Bron  | Secundaire Bron | Logica                                                                                                                                                                                             |
-| --------------------------------- | -------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Rijksmonument**                 | RCE            | Kadaster (EWE)  | `rijksmonument_bron` = "RCE, Kadaster" als beide, "RCE" of "Kadaster" als één. Kadaster telt alleen als het adrespunt binnen het beperkingsgebied ligt (zie [Beperkingsgebied](#beperkingsgebied)) |
-| **Rijksbeschermd Gezicht**        | RCE            | -               | Spatial join: verblijfsobject geometrie ∈ gezicht geometrie                                                                                                                                        |
-| **Gemeentelijk Monument**         | Kadaster (GWA) | -               | Kadaster beperking met grondslagcode GWA, alleen als het adrespunt binnen het beperkingsgebied ligt (zie [Beperkingsgebied](#beperkingsgebied))                                                    |
-| **Voorbescherming rijksmonument** | Kadaster (EWD) | -               | `rijksmonument_voorbescherming` = True; telt niet mee voor `rijksmonument` (art. 1.1 Erfgoedwet)                                                                                                   |
+| Monumenttype                      | Primaire Bron  | Secundaire Bron | Logica                                                                                                                                                                                                                                                                        |
+| --------------------------------- | -------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Rijksmonument**                 | RCE            | Kadaster (EWE)  | `rijksmonument_bron` = "RCE, Kadaster" als beide, "RCE" of "Kadaster" als één. Kadaster telt alleen als het adrespunt binnen het beperkingsgebied ligt (zie [Beperkingsgebied](#beperkingsgebied))                                                                            |
+| **Rijksbeschermd Gezicht**        | RCE            | -               | Spatial join: verblijfsobject geometrie ∈ gezicht geometrie                                                                                                                                                                                                                   |
+| **Gemeentelijk Monument**         | Kadaster (GWA) | -               | Kadaster beperking met grondslagcode GWA, alleen als het adrespunt binnen het beperkingsgebied ligt (zie [Beperkingsgebied](#beperkingsgebied)). De akte komt in `akte_gemeentelijk_monument` (zie [Akte van een gemeentelijk monument](#akte-van-een-gemeentelijk-monument)) |
+| **Voorbescherming rijksmonument** | Kadaster (EWD) | -               | `rijksmonument_voorbescherming` = True; telt niet mee voor `rijksmonument` (art. 1.1 Erfgoedwet)                                                                                                                                                                              |
 
 ### Afkortingen
 
