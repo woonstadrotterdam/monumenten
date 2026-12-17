@@ -866,7 +866,7 @@ async def _query(
             on="identificatie",
             how="outer",
         )
-        # Gesorteerd, zodat de volgorde van de aktes niet van de batches afhangt
+        # Alfabetisch gesorteerd, zodat de volgorde van de aktes niet van de batches afhangt
         .merge(
             _voeg_namen_samen(
                 gemeentelijke_monumenten.sort_values("akte_gemeentelijk_monument"),

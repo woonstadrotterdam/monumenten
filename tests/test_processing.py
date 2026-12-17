@@ -816,7 +816,9 @@ def _beperking_feature(vo_id, grondslagcode, grondslag, akte=None):
 
 
 _BEPERKINGEN = {
-    _VO_GEMEENTE: _beperking_feature(_VO_GEMEENTE, "GWA", "Gemeentewet: Aanwijzing"),
+    _VO_GEMEENTE: _beperking_feature(
+        _VO_GEMEENTE, "GWA", "Gemeentewet: Aanwijzing", "HYP4 79572/145"
+    ),
     _VO_KADASTER_RIJKS: _beperking_feature(
         _VO_KADASTER_RIJKS, "EWE", "Erfgoedwet: Afschrift", "HYP4 82963/052"
     ),
@@ -1089,6 +1091,7 @@ async def test_client_partial_failure_from_list():
         True,
         True,
     ]
+    assert result[_VO_GEMEENTE]["akte_gemeentelijk_monument"] == ["HYP4 79572/145"]
     assert [result[_VO_ONBEKEND][status] for status in _STATUSSEN] == [
         False,
         False,

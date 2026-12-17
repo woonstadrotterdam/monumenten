@@ -1020,6 +1020,9 @@ def _gevarieerd_resultaat() -> pd.DataFrame:
                 "grondslag_gemeentelijk_monument": (
                     "Gemeentewet" if gemeentelijk else pd.NA
                 ),
+                "akte_gemeentelijk_monument": (
+                    "HYP4 79572/145" if gemeentelijk else pd.NA
+                ),
                 "provinciaal_monument": provinciaal,
                 "provinciaal_monument_omschrijving": (
                     "Provinciaal" if provinciaal is True else pd.NA
