@@ -72,6 +72,15 @@ _AKTE_NUMMER_KOLOMMEN = ["akte", "rijksmonument_nummer"]
 # alleen de bron opnieuw te bevragen die geen antwoord gaf.
 _BatchAntwoorden = Tuple[pd.DataFrame, pd.DataFrame]
 
+# De kolommen die meer dan één waarde per verblijfsobject kunnen hebben. _query
+# verzamelt ze met _verzamel_waarden in een lijst; process_from_df maakt er tekst
+# met ", " van, process_from_list houdt de lijst.
+_LIJSTKOLOMMEN = (
+    "rijksbeschermd_gezicht_naam",
+    "akte_gemeentelijk_monument",
+    "provinciaal_monument_omschrijving",
+)
+
 _RESULTAAT_KOLOMMEN = [
     "identificatie",
     "rijksmonument_nummer",
@@ -467,23 +476,26 @@ async def _bepaal_provinciale_monumenten(
     return pd.concat(delen, ignore_index=True)
 
 
-def _voeg_namen_samen(df: pd.DataFrame, kolom: str) -> pd.DataFrame:
-    """Voeg per identificatie de unieke waarden van ``kolom`` samen met ", ".
+def _verzamel_waarden(df: pd.DataFrame, kolom: str) -> pd.DataFrame:
+    """Verzamel per identificatie de unieke waarden van ``kolom`` in een lijst.
+
+    Een lijst en geen tekst met ", ": een naam kan zelf een komma bevatten,
+    bijvoorbeeld het gezicht "Sint-Geertruid, Moerslag en Bruisterbosch".
 
     Args:
         df (pd.DataFrame): Rijen met kolommen ``identificatie`` en ``kolom``; een
-            lege waarde telt niet mee
-        kolom (str): Naam van de kolom die wordt samengevoegd
+            lege waarde (NaN, ``None`` of lege tekst) telt niet mee
+        kolom (str): Naam van de kolom met de waarden
 
     Returns:
         pd.DataFrame: Eén rij per identificatie met een waarde, met de kolommen
-            ``identificatie`` en ``kolom``
+            ``identificatie`` en ``kolom``. De lijst houdt de volgorde van ``df``.
     """
     return (
-        df.dropna(subset=[kolom])
+        df[df[kolom].notna() & (df[kolom] != "")]
         .drop_duplicates(subset=["identificatie", kolom])
         .groupby("identificatie", sort=False)[kolom]
-        .agg(", ".join)
+        .agg(list)
         .reset_index()
     )
 
@@ -855,7 +867,7 @@ async def _query(
     result = (
         rijksmonumenten.drop_duplicates()
         .merge(
-            _voeg_namen_samen(beschermde_gezichten, "rijksbeschermd_gezicht_naam"),
+            _verzamel_waarden(beschermde_gezichten, "rijksbeschermd_gezicht_naam"),
             on="identificatie",
             how="outer",
         )
@@ -868,7 +880,7 @@ async def _query(
         )
         # Alfabetisch gesorteerd, zodat de volgorde van de aktes niet van de batches afhangt
         .merge(
-            _voeg_namen_samen(
+            _verzamel_waarden(
                 gemeentelijke_monumenten.sort_values("akte_gemeentelijk_monument"),
                 "akte_gemeentelijk_monument",
             ),
@@ -876,7 +888,7 @@ async def _query(
             how="outer",
         )
         .merge(
-            _voeg_namen_samen(
+            _verzamel_waarden(
                 provinciale_monumenten, "provinciaal_monument_omschrijving"
             ),
             on="identificatie",

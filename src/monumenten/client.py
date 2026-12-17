@@ -15,7 +15,7 @@ import truststore
 
 from monumenten._api._provincies import PROVINCIES
 from monumenten._bronfouten import BAG, BRK_PB, RCE, VERWERKING
-from monumenten._processing import _query
+from monumenten._processing import _LIJSTKOLOMMEN, _query
 
 # Per status de bronnen waar zij van afhangt. Is een status niet gevonden en gaf een
 # van die bronnen voor het verblijfsobject geen antwoord, dan is zij pd.NA in plaats
@@ -185,16 +185,43 @@ class MonumentenClient:
                 DataFrame al een kolom heeft die process_from_df toevoegt
             BronFoutError: Als een bron voor geen enkel verblijfsobject antwoord gaf
         """
-
-        if not self._session:
-            raise RuntimeError("Client must be used as a context manager")
-
         bestaand = [kolom for kolom in _UITVOERKOLOMMEN if kolom in df.columns]
         if bestaand:
             raise ValueError(
                 "De DataFrame heeft al kolommen die process_from_df toevoegt: "
                 + ", ".join(bestaand)
             )
+        resultaat = await self._verwerk(df, verblijfsobject_id_col)
+        for kolom in _LIJSTKOLOMMEN:
+            # Alleen de gevulde cellen: bij miljoenen rijen zijn de meeste leeg
+            gevuld = resultaat[kolom].notna()
+            resultaat.loc[gevuld, kolom] = resultaat.loc[gevuld, kolom].map(", ".join)
+        return resultaat
+
+    async def _verwerk(
+        self,
+        df: pd.DataFrame,
+        verblijfsobject_id_col: str,
+    ) -> pd.DataFrame:
+        """Verwerk een DataFrame zoals ``process_from_df``, maar met een lijst in elke
+        kolom uit ``_LIJSTKOLOMMEN``.
+
+        Args:
+            df (pd.DataFrame): Input DataFrame met verblijfsobject ID's
+            verblijfsobject_id_col (str): Naam van de kolom met de verblijfsobject ID's
+
+        Returns:
+            pd.DataFrame: Het resultaat van ``process_from_df``, met een lijst in plaats
+                van tekst in elke kolom uit ``_LIJSTKOLOMMEN``
+
+        Raises:
+            RuntimeError: Als de client niet als context manager wordt gebruikt
+            ValueError: Als er geen enkel geldig verblijfsobject ID is
+            BronFoutError: Als een bron voor geen enkel verblijfsobject antwoord gaf
+        """
+
+        if not self._session:
+            raise RuntimeError("Client must be used as a context manager")
 
         # verblijfsobject_id's moeten 16 cijfers lang zijn, en cijfers 5 en 6 moeten '01', '02' of '03' zijn
         ids = df[verblijfsobject_id_col]
@@ -221,7 +248,9 @@ class MonumentenClient:
             uitval.waarschuwing_zonder_adrespunt(),
         ):
             if waarschuwing is not None:
-                warnings.warn(waarschuwing, stacklevel=2)
+                # 3: de waarschuwing wijst naar de code die process_from_df of
+                # process_from_list aanroept, niet naar deze methode
+                warnings.warn(waarschuwing, stacklevel=3)
         merged = valid_id_df.merge(
             results.rename(columns={"identificatie": verblijfsobject_id_col}),
             on=verblijfsobject_id_col,
@@ -288,20 +317,23 @@ class MonumentenClient:
                 met verblijfsobject ID's als keys en lijst van monumentstatussen als values. Een
                 status die niet bepaald kon worden omdat een bron geen antwoord gaf is ``None``;
                 in VERA-referentiedataformaat is dan de hele value ``None`` in plaats van een lijst.
+                Zonder VERA-referentiedataformaat is een kolom die meer dan één waarde kan
+                hebben een lijst: ``rijksmonument_bron``, ``rijksbeschermd_gezicht_naam``,
+                ``akte_gemeentelijk_monument`` en ``provinciaal_monument_omschrijving``.
         """
         df = pd.DataFrame(
             {"bag_verblijfsobject_id": verblijfsobject_ids}
         ).drop_duplicates()
 
-        result = await self.process_from_df(df, "bag_verblijfsobject_id")
+        result = await self._verwerk(df, "bag_verblijfsobject_id")
 
         result = result.replace({pd.NA: None, pd.NaT: None, np.nan: None})
 
-        # Een bron en een akte bevatten geen ", ", dus splitsen is veilig
-        for kolom in ("rijksmonument_bron", "akte_gemeentelijk_monument"):
-            result[kolom] = result[kolom].apply(
-                lambda x: x.split(", ") if pd.notna(x) else None
-            )
+        # De bron is een van drie vaste waarden ("RCE", "Kadaster" of "RCE, Kadaster"),
+        # dus splitsen is veilig
+        result["rijksmonument_bron"] = result["rijksmonument_bron"].apply(
+            lambda x: x.split(", ") if pd.notna(x) else None
+        )
         result_indexed = result.set_index("bag_verblijfsobject_id")
         # Bij een dubbel verblijfsobject telt de eerste rij
         result_indexed = result_indexed[~result_indexed.index.duplicated(keep="first")]

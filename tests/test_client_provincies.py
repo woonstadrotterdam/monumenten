@@ -33,10 +33,9 @@ async def test_process_from_list_provinciaal_monument(client: MonumentenClient):
     assert len(result) == len(bag_verblijfsobject_ids)
 
     assert result["0370010000004609"]["provinciaal_monument"] is True
-    assert (
-        result["0370010000004609"]["provinciaal_monument_omschrijving"]
-        == "Stelling van Amsterdam"
-    )
+    assert result["0370010000004609"]["provinciaal_monument_omschrijving"] == [
+        "Stelling van Amsterdam"
+    ]
 
     for vo_id in ("0412010000582900", "0852010000008443", "0599010000486642"):
         assert result[vo_id]["provinciaal_monument"] is False

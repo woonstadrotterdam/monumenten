@@ -60,7 +60,7 @@ from monumenten._processing import (
     _process_batch,
     _query,
     _rce_frame,
-    _voeg_namen_samen,
+    _verzamel_waarden,
 )
 from monumenten.client import MonumentenClient
 
@@ -827,6 +827,9 @@ _BEPERKINGEN = {
 _RCE_AKTE = {"deel": "82963", "deelnummer": "52", "rijksmonument_nummer": "4296"}
 
 
+_GEZICHT_MET_KOMMA = "Sint-Geertruid, Moerslag en Bruisterbosch"
+
+
 @contextlib.contextmanager
 def _mocked_sources(rce_down=(), bag_down=(), brk_pb_down=(), rce_aktes_down=False):
     """Yield a client whose sources are mocked for the verblijfsobjecten above.
@@ -875,8 +878,9 @@ def _mocked_sources(rce_down=(), bag_down=(), brk_pb_down=(), rce_aktes_down=Fal
 
     session = MagicMock()
     session.post = MagicMock(side_effect=rce_post)
+    # Een echte naam met een komma: in process_from_list blijft die één naam
     gezichten = gpd.GeoDataFrame(
-        {"rijksbeschermd_gezicht_naam": ["Testgezicht"]},
+        {"rijksbeschermd_gezicht_naam": [_GEZICHT_MET_KOMMA]},
         geometry=[box(0, 0, 10, 10)],
         crs=_RD,
     )
@@ -937,6 +941,9 @@ async def test_client_all_sources_answer():
     assert result["rijksmonument_url"].iloc[3] == (
         "https://monumentenregister.cultureelerfgoed.nl/monumenten/4296"
     )
+    # process_from_df geeft tekst, nooit een lijst; de naam met een komma blijft heel
+    assert not result.map(lambda waarde: isinstance(waarde, list)).any().any()
+    assert result["rijksbeschermd_gezicht_naam"].iloc[2] == _GEZICHT_MET_KOMMA
 
 
 @pytest.mark.asyncio
@@ -992,6 +999,8 @@ async def test_client_partial_brk_pb_failure_gives_na_and_warning():
             )
 
     assert _onbepaald(record) == {BRK_PB: sorted(brk_pb_down)}
+    # De waarschuwing wijst naar de code van de gebruiker, niet naar de client
+    assert {w.filename for w in record} == {__file__}
     pd.testing.assert_frame_equal(
         result[_STATUSSEN],
         _statussen(
@@ -1092,6 +1101,7 @@ async def test_client_partial_failure_from_list():
         True,
     ]
     assert result[_VO_GEMEENTE]["akte_gemeentelijk_monument"] == ["HYP4 79572/145"]
+    assert result[_VO_GEMEENTE]["rijksbeschermd_gezicht_naam"] == [_GEZICHT_MET_KOMMA]
     assert [result[_VO_ONBEKEND][status] for status in _STATUSSEN] == [
         False,
         False,
@@ -1715,7 +1725,7 @@ async def test_query_mislukte_batch_bepaalt_provinciaal_monument_wel(
     ) == [
         {
             "identificatie": "rolde",
-            "provinciaal_monument_omschrijving": "PM1-0001 Dwarshuisboerderij Rolde",
+            "provinciaal_monument_omschrijving": ["PM1-0001 Dwarshuisboerderij Rolde"],
         }
     ]
 
@@ -1796,18 +1806,16 @@ async def test_query_provinciaal_samen_met_rijks_en_gemeentelijk():
     assert alles["rijksmonument_nummer"] == "12345"
     assert alles["rijksmonument_bron"] == "RCE"
     assert alles["grondslag_gemeentelijk_monument"] == "Gemeentewet"
-    assert alles["akte_gemeentelijk_monument"] == "HYP4 79572/145, HYP4 79575/052"
-    assert (
-        alles["provinciaal_monument_omschrijving"]
-        == "PM1-0001 Dwarshuisboerderij Rolde"
-    )
+    assert alles["akte_gemeentelijk_monument"] == ["HYP4 79572/145", "HYP4 79575/052"]
+    assert alles["provinciaal_monument_omschrijving"] == [
+        "PM1-0001 Dwarshuisboerderij Rolde"
+    ]
     alleen = _rij(result, "rolde_provinciaal")
     assert pd.isna(alleen["rijksmonument_nummer"])
     assert pd.isna(alleen["grondslag_gemeentelijk_monument"])
-    assert (
-        alleen["provinciaal_monument_omschrijving"]
-        == "PM1-0001 Dwarshuisboerderij Rolde"
-    )
+    assert alleen["provinciaal_monument_omschrijving"] == [
+        "PM1-0001 Dwarshuisboerderij Rolde"
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -2129,19 +2137,19 @@ async def test_client_weigert_dataframe_met_uitvoerkolom():
             await client.process_from_df(df, _ID_KOLOM)
 
 
-def test_voeg_namen_samen_slaat_lege_waarden_over():
-    """Een lege naam telt niet mee; een verblijfsobject met alleen lege namen krijgt
-    geen rij, en dus pd.NA na de merge."""
+def test_verzamel_waarden_slaat_lege_waarden_over():
+    """Een lege naam (NaN, None of lege tekst) telt niet mee; een verblijfsobject met
+    alleen lege namen krijgt geen rij, en dus pd.NA na de merge."""
     df = pd.DataFrame(
         {
-            "identificatie": ["a", "a", "a", "b", "c"],
-            "naam": ["x", None, "y", float("nan"), "z"],
+            "identificatie": ["a", "a", "a", "b", "b", "c"],
+            "naam": ["x", None, "y", float("nan"), "", "z"],
         }
     )
-    samen = _voeg_namen_samen(df, "naam")
+    samen = _verzamel_waarden(df, "naam")
     assert samen.to_dict("records") == [
-        {"identificatie": "a", "naam": "x, y"},
-        {"identificatie": "c", "naam": "z"},
+        {"identificatie": "a", "naam": ["x", "y"]},
+        {"identificatie": "c", "naam": ["z"]},
     ]
 
 
@@ -2208,7 +2216,7 @@ async def test_query_adrespunt_uit_herkansing_telt_mee_voor_provinciaal(
     ) == [
         {
             "identificatie": "rolde",
-            "provinciaal_monument_omschrijving": "PM1-0001 Dwarshuisboerderij Rolde",
+            "provinciaal_monument_omschrijving": ["PM1-0001 Dwarshuisboerderij Rolde"],
         }
     ]
 
