@@ -1,5 +1,7 @@
 """Live tests voor provinciale monumenten (Noord-Holland en Drenthe)."""
 
+from urllib.parse import urlparse
+
 import aiohttp
 import pandas as pd
 import pytest
@@ -89,7 +91,7 @@ async def _drenthe_vraagt_aanmelding() -> bool:
                 locatie = response.headers.get("Location", "")
         except aiohttp.ClientError:
             return False
-    return "login.microsoftonline.com" in locatie
+    return urlparse(locatie).hostname == "login.microsoftonline.com"
 
 
 @pytest.mark.asyncio
