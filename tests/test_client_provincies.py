@@ -1,7 +1,5 @@
 """Live tests voor provinciale monumenten (Noord-Holland en Drenthe)."""
 
-from urllib.parse import urlparse
-
 import aiohttp
 import pandas as pd
 import pytest
@@ -78,33 +76,14 @@ async def test_process_from_df_provinciaal_monument(client: MonumentenClient):
     assert bool(result.iloc[1]["rijksmonument"]) is True
 
 
-async def _drenthe_vraagt_aanmelding() -> bool:
-    """Geeft ``True`` als de service van Drenthe naar een Microsoft-aanmelding stuurt.
-
-    Sinds december 2026 staat ``kaartportaal.drenthe.nl`` achter een aanmelding
-    bij ``login.microsoftonline.com``. Een netwerkfout geeft ``False``, zodat de
-    test daarop gewoon faalt.
-    """
-    async with aiohttp.ClientSession() as session:
-        try:
-            async with session.get(DRENTHE.url, allow_redirects=False) as response:
-                locatie = response.headers.get("Location", "")
-        except aiohttp.ClientError:
-            return False
-    return urlparse(locatie).hostname == "login.microsoftonline.com"
-
-
+@pytest.mark.skip(
+    reason="Kaartportaal Drenthe vraagt een Microsoft-aanmelding, zie #77"
+)
 @pytest.mark.asyncio
 async def test_process_from_list_provinciaal_monument_drenthe(
     client: MonumentenClient,
 ):
     """Provinciale monumenten in Drenthe komen uit de service van de provincie."""
-    if await _drenthe_vraagt_aanmelding():
-        pytest.skip(
-            "Service van Drenthe stuurt naar een Microsoft-aanmelding "
-            "(login.microsoftonline.com); geen openbare bron"
-        )
-
     result = await client.process_from_list([ROLDE])
     assert result[ROLDE]["provinciaal_monument"] is True
     assert (
