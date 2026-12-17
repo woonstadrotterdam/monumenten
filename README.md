@@ -26,16 +26,16 @@ pip install monumenten
 
 ## Voorbeeldoutput
 
-| bag_verblijfsobject_id | rijksmonument | rijksmonument_bron | rijksmonument_nummer | rijksmonument_url                                 | rijksmonument_voorbescherming | rijksbeschermd_gezicht | rijksbeschermd_gezicht_naam | gemeentelijk_monument | grondslag_gemeentelijk_monument                                                        | provinciaal_monument | provinciaal_monument_omschrijving |
-| ---------------------- | ------------- | ------------------ | -------------------- | ------------------------------------------------- | ----------------------------- | ---------------------- | --------------------------- | --------------------- | -------------------------------------------------------------------------------------- | -------------------- | --------------------------------- |
-| 0599010000360091       | True          | RCE, Kadaster      | 524327               | https://monumentenregister.cultureelerfgoed.nl... | False                         | False                  | <NA>                        | False                 | <NA>                                                                                   | False                | <NA>                              |
-| 0599010000486642       | False         | <NA>               | <NA>                 | <NA>                                              | False                         | False                  | <NA>                        | False                 | <NA>                                                                                   | False                | <NA>                              |
-| 0599010000281115       | False         | <NA>               | <NA>                 | <NA>                                              | False                         | True                   | Kralingen - Midden          | False                 | <NA>                                                                                   | False                | <NA>                              |
-| 0599010000076715       | False         | <NA>               | <NA>                 | <NA>                                              | False                         | False                  | <NA>                        | True                  | Gemeentewet: Aanwijzing gemeentelijk monument (voorbescherming, aanwijzing, afschrift) | False                | <NA>                              |
-| 0599010000146141       | False         | <NA>               | <NA>                 | <NA>                                              | False                         | True                   | Rotterdam - Waterproject    | True                  | Gemeentewet: Aanwijzing gemeentelijk monument (voorbescherming, aanwijzing, afschrift) | False                | <NA>                              |
-| 0232010000002251       | False         | <NA>               | <NA>                 | <NA>                                              | False                         | False                  | <NA>                        | True                  | Gemeentewet: Aanwijzing gemeentelijk monument (voorbescherming, aanwijzing, afschrift) | False                | <NA>                              |
-| 0599010000341377       | True          | Kadaster           | <NA>                 | <NA>                                              | False                         | False                  | <NA>                        | False                 | <NA>                                                                                   | False                | <NA>                              |
-| 1680010000004810       | False         | <NA>               | <NA>                 | <NA>                                              | False                         | False                  | <NA>                        | False                 | <NA>                                                                                   | True                 | PM1-0001 Dwarshuisboerderij Rolde |
+| bag_verblijfsobject_id | rijksmonument | rijksmonument_bron | rijksmonument_nummer | rijksmonument_url                                 | rijksmonument_voorbescherming | rijksbeschermd_gezicht | rijksbeschermd_gezicht_naam | gemeentelijk_monument | grondslag_gemeentelijk_monument                                                        | akte_gemeentelijk_monument | provinciaal_monument | provinciaal_monument_omschrijving |
+| ---------------------- | ------------- | ------------------ | -------------------- | ------------------------------------------------- | ----------------------------- | ---------------------- | --------------------------- | --------------------- | -------------------------------------------------------------------------------------- | -------------------------- | -------------------- | --------------------------------- |
+| 0599010000360091       | True          | RCE, Kadaster      | 524327               | https://monumentenregister.cultureelerfgoed.nl... | False                         | False                  | <NA>                        | False                 | <NA>                                                                                   | <NA>                       | False                | <NA>                              |
+| 0599010000486642       | False         | <NA>               | <NA>                 | <NA>                                              | False                         | False                  | <NA>                        | False                 | <NA>                                                                                   | <NA>                       | False                | <NA>                              |
+| 0599010000281115       | False         | <NA>               | <NA>                 | <NA>                                              | False                         | True                   | Kralingen - Midden          | False                 | <NA>                                                                                   | <NA>                       | False                | <NA>                              |
+| 0599010000076715       | False         | <NA>               | <NA>                 | <NA>                                              | False                         | False                  | <NA>                        | True                  | Gemeentewet: Aanwijzing gemeentelijk monument (voorbescherming, aanwijzing, afschrift) | HYP4 78651/166             | False                | <NA>                              |
+| 0599010000146141       | False         | <NA>               | <NA>                 | <NA>                                              | False                         | True                   | Rotterdam - Waterproject    | True                  | Gemeentewet: Aanwijzing gemeentelijk monument (voorbescherming, aanwijzing, afschrift) | HYP4 81354/077             | False                | <NA>                              |
+| 0232010000002251       | False         | <NA>               | <NA>                 | <NA>                                              | False                         | False                  | <NA>                        | True                  | Gemeentewet: Aanwijzing gemeentelijk monument (voorbescherming, aanwijzing, afschrift) | HYP4 79406/055             | False                | <NA>                              |
+| 0599010000341377       | True          | Kadaster           | <NA>                 | <NA>                                              | False                         | False                  | <NA>                        | False                 | <NA>                                                                                   | <NA>                       | False                | <NA>                              |
+| 1680010000004810       | False         | <NA>               | <NA>                 | <NA>                                              | False                         | False                  | <NA>                        | False                 | <NA>                                                                                   | <NA>                       | True                 | PM1-0001 Dwarshuisboerderij Rolde |
 
 ## Architectuur
 
@@ -126,7 +126,7 @@ flowchart TB
     subgraph Output["Monumentstatussen"]
         O1["Rijksmonument<br>bron: RCE en/of Kadaster"]
         O2["Beschermd Gezicht<br>bron: RCE"]
-        O3["Gemeentelijk Monument<br>bron: Kadaster"]
+        O3["Gemeentelijk Monument + akte<br>bron: Kadaster"]
         O4["Provinciaal Monument<br>bron: provincie"]
         O5["Voorbescherming rijksmonument<br>bron: Kadaster"]
     end
@@ -179,6 +179,7 @@ flowchart TB
     G3 --> P2
     G4 --> P2
     P0 -->|"GWA"| P3
+    K9 -->|"akte"| P3
 
     %% Provincies (alleen bevraagd als een adrespunt in NH of DR ligt)
     B2 --> P4
@@ -196,12 +197,12 @@ flowchart TB
 
 ### Bronlogica per Monumenttype
 
-| Monumenttype                      | Primaire Bron  | Secundaire Bron | Logica                                                                                                                                                                                             |
-| --------------------------------- | -------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Rijksmonument**                 | RCE            | Kadaster (EWE)  | `rijksmonument_bron` = "RCE, Kadaster" als beide, "RCE" of "Kadaster" als één. Kadaster telt alleen als het adrespunt binnen het beperkingsgebied ligt (zie [Beperkingsgebied](#beperkingsgebied)) |
-| **Rijksbeschermd Gezicht**        | RCE            | -               | Spatial join: verblijfsobject geometrie ∈ gezicht geometrie                                                                                                                                        |
-| **Gemeentelijk Monument**         | Kadaster (GWA) | -               | Kadaster beperking met grondslagcode GWA, alleen als het adrespunt binnen het beperkingsgebied ligt (zie [Beperkingsgebied](#beperkingsgebied))                                                    |
-| **Voorbescherming rijksmonument** | Kadaster (EWD) | -               | `rijksmonument_voorbescherming` = True; telt niet mee voor `rijksmonument` (art. 1.1 Erfgoedwet)                                                                                                   |
+| Monumenttype                      | Primaire Bron  | Secundaire Bron | Logica                                                                                                                                                                                                                                                                        |
+| --------------------------------- | -------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Rijksmonument**                 | RCE            | Kadaster (EWE)  | `rijksmonument_bron` = "RCE, Kadaster" als beide, "RCE" of "Kadaster" als één. Kadaster telt alleen als het adrespunt binnen het beperkingsgebied ligt (zie [Beperkingsgebied](#beperkingsgebied))                                                                            |
+| **Rijksbeschermd Gezicht**        | RCE            | -               | Spatial join: verblijfsobject geometrie ∈ gezicht geometrie                                                                                                                                                                                                                   |
+| **Gemeentelijk Monument**         | Kadaster (GWA) | -               | Kadaster beperking met grondslagcode GWA, alleen als het adrespunt binnen het beperkingsgebied ligt (zie [Beperkingsgebied](#beperkingsgebied)). De akte komt in `akte_gemeentelijk_monument` (zie [Akte van een gemeentelijk monument](#akte-van-een-gemeentelijk-monument)) |
+| **Voorbescherming rijksmonument** | Kadaster (EWD) | -               | `rijksmonument_voorbescherming` = True; telt niet mee voor `rijksmonument` (art. 1.1 Erfgoedwet)                                                                                                                                                                              |
 
 ### Afkortingen
 
@@ -256,6 +257,16 @@ Het nummer via de akte blijft leeg als het niet eenduidig is:
 - de aktes van het verblijfsobject horen bij meer dan één monument, meestal omdat er meerdere monumenten op hetzelfde perceel staan;
 - de RCE legt de akte bij meer dan één monument vast, of bij geen enkel monument (bijvoorbeeld door een afwijkend kadasterdeel);
 - de RCE gaf geen antwoord op de vraag naar de akte. Dat staat dan in de log; de status `rijksmonument` blijft gewoon `True`, en er volgt geen `MonumentStatusOnbepaaldWarning`.
+
+### Akte van een gemeentelijk monument
+
+Een gemeentelijk monument heeft geen landelijk nummer. De kolom `akte_gemeentelijk_monument` geeft daarom de akte van het besluit waarmee de gemeente het monument heeft aangewezen, bijvoorbeeld `HYP4 79572/145`. De akte is het stuk in de openbare registers van het Kadaster (`gebaseerdOpStuk` in de BRK-PB). Het stuk bevat een afschrift van het besluit.
+
+- Vraag het besluit op met het formulier [Specifiek stuk opvragen](https://www.kadaster.nl/producten/akte-en-onderzoek/specifiek-stuk-opvragen) van het Kadaster. Een kopie kost ongeveer € 20.
+- Heeft een verblijfsobject meer dan één akte, dan staan ze alfabetisch gesorteerd in één waarde, gescheiden door `, `. In `process_from_list` is de waarde een lijst. De volgorde zegt niets over de volgorde van de besluiten. Een monument kan bijvoorbeeld een akte voor de voorbescherming en een akte voor de aanwijzing hebben.
+- De kolom geeft de aktes van alle GWA-beperkingen waarvan het beperkingsgebied het adrespunt bevat. Een akte is geen bewijs dat het verblijfsobject zelf het monument is. Is het beperkingsgebied een perceel (type `BRK`), dan krijgt elk verblijfsobject op dat perceel de aktes van alle monumenten op dat perceel (zie [Beperkingsgebied](#beperkingsgebied)).
+- Besluiten die al bestonden op 1 april 2020, heeft het Kadaster vanaf 2020 ingeschreven. De akte heeft dan een deel en nummer uit 2020 of later, ook als het besluit ouder is.
+- Soms staat er bij één beperking meer dan één besluit in de registers, bijvoorbeeld een latere wijziging. De BRK-PB noemt dan maar één akte.
 
 ### Situering
 

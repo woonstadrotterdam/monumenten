@@ -25,7 +25,7 @@ Een verblijfsobject waarvan de monumentstatussen niet volledig bepaald konden wo
 _Avoid_: Onvolledig verblijfsobject, onbepaald verblijfsobject, mislukt verblijfsobject
 
 **Akte**:
-Het stuk in de openbare registers van het Kadaster waarmee een rijksmonument is ingeschreven. De RCE legt per monument dezelfde akte vast, zodat een rijksmonument dat het Kadaster vindt via de akte een monumentnummer krijgt.
+Het stuk in de openbare registers van het Kadaster waarmee een beperking is ingeschreven, bijvoorbeeld `HYP4 79572/145`. Bij een rijksmonument legt de RCE per monument dezelfde akte vast, zodat een rijksmonument dat het Kadaster vindt via de akte een monumentnummer krijgt. Bij een gemeentelijk monument bevat het stuk een afschrift van het besluit van de gemeente.
 _Avoid_: Stuk, gebaseerdOpStuk, kadasterdeel
 
 **Rijksmonumentbron**:

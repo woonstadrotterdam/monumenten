@@ -44,6 +44,7 @@ _UITVOERKOLOMMEN = [
     "rijksbeschermd_gezicht_naam",
     "gemeentelijk_monument",
     "grondslag_gemeentelijk_monument",
+    "akte_gemeentelijk_monument",
     "provinciaal_monument",
     "provinciaal_monument_omschrijving",
 ]
@@ -296,9 +297,11 @@ class MonumentenClient:
 
         result = result.replace({pd.NA: None, pd.NaT: None, np.nan: None})
 
-        result["rijksmonument_bron"] = result["rijksmonument_bron"].apply(
-            lambda x: x.split(", ") if pd.notna(x) else None
-        )
+        # Een bron en een akte bevatten geen ", ", dus splitsen is veilig
+        for kolom in ("rijksmonument_bron", "akte_gemeentelijk_monument"):
+            result[kolom] = result[kolom].apply(
+                lambda x: x.split(", ") if pd.notna(x) else None
+            )
         result_indexed = result.set_index("bag_verblijfsobject_id")
         # Bij een dubbel verblijfsobject telt de eerste rij
         result_indexed = result_indexed[~result_indexed.index.duplicated(keep="first")]

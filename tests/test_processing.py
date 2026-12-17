@@ -117,6 +117,7 @@ async def test_query_success(empty_geodataframe):
         "rijksmonument_voorbescherming",
         "rijksbeschermd_gezicht_naam",
         "grondslag_gemeentelijk_monument",
+        "akte_gemeentelijk_monument",
         "provinciaal_monument_omschrijving",
     ]
 
@@ -815,7 +816,9 @@ def _beperking_feature(vo_id, grondslagcode, grondslag, akte=None):
 
 
 _BEPERKINGEN = {
-    _VO_GEMEENTE: _beperking_feature(_VO_GEMEENTE, "GWA", "Gemeentewet: Aanwijzing"),
+    _VO_GEMEENTE: _beperking_feature(
+        _VO_GEMEENTE, "GWA", "Gemeentewet: Aanwijzing", "HYP4 79572/145"
+    ),
     _VO_KADASTER_RIJKS: _beperking_feature(
         _VO_KADASTER_RIJKS, "EWE", "Erfgoedwet: Afschrift", "HYP4 82963/052"
     ),
@@ -1088,6 +1091,7 @@ async def test_client_partial_failure_from_list():
         True,
         True,
     ]
+    assert result[_VO_GEMEENTE]["akte_gemeentelijk_monument"] == ["HYP4 79572/145"]
     assert [result[_VO_ONBEKEND][status] for status in _STATUSSEN] == [
         False,
         False,
@@ -1736,17 +1740,15 @@ async def test_get_provinciegrenzen_buffer():
 async def test_query_provinciaal_samen_met_rijks_en_gemeentelijk():
     """Een provinciaal monument op een ID met ook een rijks- en gemeentelijke
     status geeft één rij met alle drie; een ID met alleen een provinciaal monument
-    krijgt een eigen rij."""
+    krijgt een eigen rij. Twee gemeentelijke aktes op één ID komen gesorteerd in
+    één waarde."""
     adrespunten = {
         "rolde_alles": (_ROLDE.x, _ROLDE.y),
         "rolde_provinciaal": (_ROLDE.x + 1, _ROLDE.y + 1),
     }
     beperkingen = [
-        {
-            "identificatie": "rolde_alles",
-            "grondslagcode": "GWA",
-            "grondslag_gemeentelijk_monument": "Gemeentewet",
-        },
+        _beperking("rolde_alles", "GWA", "Gemeentewet", "HYP4 79575/052"),
+        _beperking("rolde_alles", "GWA", "Gemeentewet", "HYP4 79572/145"),
     ]
     drenthe_df = gpd.GeoDataFrame(
         {"provinciaal_monument_omschrijving": ["PM1-0001 Dwarshuisboerderij Rolde"]},
@@ -1794,6 +1796,7 @@ async def test_query_provinciaal_samen_met_rijks_en_gemeentelijk():
     assert alles["rijksmonument_nummer"] == "12345"
     assert alles["rijksmonument_bron"] == "RCE"
     assert alles["grondslag_gemeentelijk_monument"] == "Gemeentewet"
+    assert alles["akte_gemeentelijk_monument"] == "HYP4 79572/145, HYP4 79575/052"
     assert (
         alles["provinciaal_monument_omschrijving"]
         == "PM1-0001 Dwarshuisboerderij Rolde"

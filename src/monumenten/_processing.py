@@ -79,6 +79,7 @@ _RESULTAAT_KOLOMMEN = [
     "rijksmonument_voorbescherming",
     "rijksbeschermd_gezicht_naam",
     "grondslag_gemeentelijk_monument",
+    "akte_gemeentelijk_monument",
     "provinciaal_monument_omschrijving",
 ]
 
@@ -163,7 +164,7 @@ def _bepaal_rijks_en_gemeentelijke_monumenten(
 
     Returns:
         Tuple[pd.DataFrame, pd.DataFrame]: De rijksmonumenten (met bron en voorbescherming)
-            en de gemeentelijke monumenten
+            en de gemeentelijke monumenten (met grondslag en akte, één rij per akte)
     """
     rijksmonumenten_df = pd.merge(
         rce_df,
@@ -225,7 +226,9 @@ def _bepaal_rijks_en_gemeentelijke_monumenten(
 
     gemeentelijke_monumenten_df = beperkingen_df[
         beperkingen_df["grondslagcode"].isin(_GEMEENTELIJK_GRONDSLAGCODES)
-    ][["identificatie", "grondslag_gemeentelijk_monument"]]
+    ][["identificatie", "grondslag_gemeentelijk_monument", "akte"]].rename(
+        columns={"akte": "akte_gemeentelijk_monument"}
+    )
 
     return rijksmonumenten_df, gemeentelijke_monumenten_df
 
@@ -857,7 +860,20 @@ async def _query(
             how="outer",
         )
         .merge(
-            gemeentelijke_monumenten.drop_duplicates(), on="identificatie", how="outer"
+            gemeentelijke_monumenten[
+                ["identificatie", "grondslag_gemeentelijk_monument"]
+            ].drop_duplicates(),
+            on="identificatie",
+            how="outer",
+        )
+        # Alfabetisch gesorteerd, zodat de volgorde van de aktes niet van de batches afhangt
+        .merge(
+            _voeg_namen_samen(
+                gemeentelijke_monumenten.sort_values("akte_gemeentelijk_monument"),
+                "akte_gemeentelijk_monument",
+            ),
+            on="identificatie",
+            how="outer",
         )
         .merge(
             _voeg_namen_samen(

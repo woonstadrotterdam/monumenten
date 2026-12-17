@@ -658,6 +658,7 @@ async def test_voorbescherming_gemockt_df(client: MonumentenClient):
         "rijksbeschermd_gezicht_naam",
         "gemeentelijk_monument",
         "grondslag_gemeentelijk_monument",
+        "akte_gemeentelijk_monument",
         "provinciaal_monument",
         "provinciaal_monument_omschrijving",
     ]
@@ -1018,6 +1019,9 @@ def _gevarieerd_resultaat() -> pd.DataFrame:
                 "gemeentelijk_monument": gemeentelijk,
                 "grondslag_gemeentelijk_monument": (
                     "Gemeentewet" if gemeentelijk else pd.NA
+                ),
+                "akte_gemeentelijk_monument": (
+                    "HYP4 79572/145" if gemeentelijk else pd.NA
                 ),
                 "provinciaal_monument": provinciaal,
                 "provinciaal_monument_omschrijving": (
