@@ -93,8 +93,8 @@ def _grondslagcode_filter(codes: List[str]) -> str:
 # contour of het perceel zelf). De WFS geeft alle monumentbeperkingen terug waarvan
 # het gebied minstens één van de adrespunten raakt; welk adrespunt binnen welk gebied
 # ligt wordt daarna lokaal bepaald (zie _koppel_beperkingen).
-# Alleen pb_multipolygon wordt bevraagd, niet pb_multipoint of pb_multilinestring:
-# een adrespunt ligt niet zinvol binnen een punt of lijn. De oude KKG-query
+# Alleen pb_multipolygon wordt bevraagd, niet pb_multilinestring:
+# een adrespunt ligt niet zinvol binnen een lijn. De oude KKG-query
 # (geof:sfWithin) had dezelfde beperking.
 _BRK_PB_BEPERKINGEN_QUERY_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
 <wfs:GetFeature service="WFS" version="2.0.0" outputFormat="application/json"
