@@ -108,10 +108,9 @@ async def test_process_from_list(client: MonumentenClient):
     assert result["0599010000281115"]["rijksmonument"] is False
     assert result["0599010000281115"]["rijksmonument_bron"] is None
     assert result["0599010000281115"]["rijksbeschermd_gezicht"] is True
-    assert (
-        result["0599010000281115"]["rijksbeschermd_gezicht_naam"]
-        == "Kralingen - Midden"
-    )
+    assert result["0599010000281115"]["rijksbeschermd_gezicht_naam"] == [
+        "Kralingen - Midden"
+    ]
 
     # Test gemeentelijk monument
     assert "0599010000076715" in result
@@ -144,10 +143,9 @@ async def test_process_from_list(client: MonumentenClient):
     assert result["0599010000146141"]["rijksmonument_bron"] is None
     assert result["0599010000146141"]["rijksbeschermd_gezicht"] is True
     assert result["0599010000146141"]["gemeentelijk_monument"] is True
-    assert (
-        result["0599010000146141"]["rijksbeschermd_gezicht_naam"]
-        == "Rotterdam - Waterproject"
-    )
+    assert result["0599010000146141"]["rijksbeschermd_gezicht_naam"] == [
+        "Rotterdam - Waterproject"
+    ]
     assert (
         result["0599010000146141"]["grondslag_gemeentelijk_monument"]
         == "Gemeentewet: Aanwijzing gemeentelijk monument (voorbescherming, aanwijzing, afschrift)"
@@ -389,7 +387,10 @@ async def test_process_from_list_duplicate_handling(client: MonumentenClient):
     )
     assert result["1916010000074542"]["rijksbeschermd_gezicht"] is True
     assert result["1916010000074542"]["rijksbeschermd_gezicht_naam"] is not None
-    assert "Leidschendam" in result["1916010000074542"]["rijksbeschermd_gezicht_naam"]
+    assert any(
+        "Leidschendam" in naam
+        for naam in result["1916010000074542"]["rijksbeschermd_gezicht_naam"]
+    )
 
 
 @pytest.mark.asyncio
@@ -474,14 +475,13 @@ async def test_process_from_list_multiple_beschermd_gezichten(client: Monumenten
     assert result["0014010011011647"]["gemeentelijk_monument"] is True
     assert result["0014010011011647"]["rijksbeschermd_gezicht"] is True
 
-    # Controleer dat beschermd gezicht naam concatenated is
+    # Controleer dat de beschermde gezichten een lijst zijn, één naam per gezicht
     rijksbeschermd_gezicht_naam = result["0014010011011647"][
         "rijksbeschermd_gezicht_naam"
     ]
     assert rijksbeschermd_gezicht_naam is not None
-    assert "Groningen" in rijksbeschermd_gezicht_naam
-    assert "Schildersbuurt" in rijksbeschermd_gezicht_naam
-    assert ", " in rijksbeschermd_gezicht_naam  # Controleer concatenation
+    assert len(rijksbeschermd_gezicht_naam) > 1
+    assert any("Schildersbuurt" in naam for naam in rijksbeschermd_gezicht_naam)
 
     # Controleer gemeentelijk monument details
     assert result["0014010011011647"]["grondslag_gemeentelijk_monument"] is not None
@@ -986,7 +986,7 @@ async def test_process_from_list_adrespunten_op_een_lijn(client: MonumentenClien
 
 
 def _gevarieerd_resultaat() -> pd.DataFrame:
-    """Bouw een resultaat zoals ``process_from_df`` het geeft, met alle combinaties.
+    """Bouw een resultaat zoals ``_verwerk`` het geeft, met alle combinaties.
 
     Elke combinatie van bron, beschermd gezicht, gemeentelijk monument, provinciaal
     monument (ook ``pd.NA``) en voorbescherming komt voor. Het verblijfsobject met
@@ -1015,17 +1015,17 @@ def _gevarieerd_resultaat() -> pd.DataFrame:
                 "rijksmonument_url": pd.NA,
                 "rijksmonument_voorbescherming": voorbescherming,
                 "rijksbeschermd_gezicht": gezicht,
-                "rijksbeschermd_gezicht_naam": "Gezicht" if gezicht else pd.NA,
+                "rijksbeschermd_gezicht_naam": ["Gezicht"] if gezicht else pd.NA,
                 "gemeentelijk_monument": gemeentelijk,
                 "grondslag_gemeentelijk_monument": (
                     "Gemeentewet" if gemeentelijk else pd.NA
                 ),
                 "akte_gemeentelijk_monument": (
-                    "HYP4 79572/145" if gemeentelijk else pd.NA
+                    ["HYP4 79572/145"] if gemeentelijk else pd.NA
                 ),
                 "provinciaal_monument": provinciaal,
                 "provinciaal_monument_omschrijving": (
-                    "Provinciaal" if provinciaal is True else pd.NA
+                    ["Provinciaal"] if provinciaal is True else pd.NA
                 ),
             }
         )
@@ -1082,13 +1082,13 @@ def _verwachte_vera(rij: dict) -> list | None:
 
 
 @contextmanager
-def _mock_process_from_df(result: pd.DataFrame) -> Iterator[None]:
-    """Laat ``process_from_df`` een vast resultaat geven, zonder netwerk."""
+def _mock_verwerk(result: pd.DataFrame) -> Iterator[None]:
+    """Laat ``_verwerk`` een vast resultaat geven, zonder netwerk."""
 
-    async def nep_process_from_df(self, df, verblijfsobject_id_col):
+    async def nep_verwerk(self, df, verblijfsobject_id_col):
         return result.copy()
 
-    with patch.object(MonumentenClient, "process_from_df", nep_process_from_df):
+    with patch.object(MonumentenClient, "_verwerk", nep_verwerk):
         yield
 
 
@@ -1100,7 +1100,7 @@ async def test_process_from_list_vera_alle_combinaties(client: MonumentenClient)
     eerste rij, en de volgorde van de keys is die van de invoer.
     """
     result = _gevarieerd_resultaat()
-    with _mock_process_from_df(result):
+    with _mock_verwerk(result):
         vera = await client.process_from_list(
             result["bag_verblijfsobject_id"].tolist(), to_vera=True
         )
@@ -1131,7 +1131,7 @@ async def test_process_from_list_vera_volgorde_en_bron(client: MonumentenClient)
         & rijen["provinciaal_monument"].fillna(False)
     ][0]
     onbepaald = rijen.index[rijen["provinciaal_monument"].isna()][0]
-    with _mock_process_from_df(result):
+    with _mock_verwerk(result):
         vera = await client.process_from_list(
             result["bag_verblijfsobject_id"].tolist(), to_vera=True
         )
