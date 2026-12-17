@@ -658,6 +658,7 @@ async def test_voorbescherming_gemockt_df(client: MonumentenClient):
         "rijksbeschermd_gezicht_naam",
         "gemeentelijk_monument",
         "grondslag_gemeentelijk_monument",
+        "akte_gemeentelijk_monument",
         "provinciaal_monument",
         "provinciaal_monument_omschrijving",
     ]

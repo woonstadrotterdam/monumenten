@@ -44,6 +44,7 @@ _UITVOERKOLOMMEN = [
     "rijksbeschermd_gezicht_naam",
     "gemeentelijk_monument",
     "grondslag_gemeentelijk_monument",
+    "akte_gemeentelijk_monument",
     "provinciaal_monument",
     "provinciaal_monument_omschrijving",
 ]
