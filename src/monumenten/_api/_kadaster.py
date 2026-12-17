@@ -12,7 +12,7 @@ from monumenten._bronfouten import BAG, BRK_PB, Bronuitval
 # De PDOK WFS-endpoints van de twee stappen: eerst de BAG, dan de BRK-PB
 _BAG_ENDPOINT = "https://service.pdok.nl/kadaster/bag/wfs/v2_0"
 _BRK_PB_ENDPOINT = (
-    "https://service.pdok.nl/kadaster/brk-publiekrechtelijke-beperkingen-wkpb/wfs/v1_0"
+    "https://service.pdok.nl/kadaster/brk-publiekrechtelijke-beperkingen-wkpb/wfs/v2_0"
 )
 
 # De BAG WFS weigert een filter met enkele honderden ID's
@@ -93,15 +93,15 @@ def _grondslagcode_filter(codes: List[str]) -> str:
 # contour of het perceel zelf). De WFS geeft alle monumentbeperkingen terug waarvan
 # het gebied minstens één van de adrespunten raakt; welk adrespunt binnen welk gebied
 # ligt wordt daarna lokaal bepaald (zie _koppel_beperkingen).
-# Alleen pb_multipolygon wordt bevraagd, niet pb_multipoint of pb_multilinestring:
-# een adrespunt ligt niet zinvol binnen een punt of lijn. De oude KKG-query
+# Alleen pb_multipolygon wordt bevraagd, niet pb_multilinestring:
+# een adrespunt ligt niet zinvol binnen een lijn. De oude KKG-query
 # (geof:sfWithin) had dezelfde beperking.
 _BRK_PB_BEPERKINGEN_QUERY_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
 <wfs:GetFeature service="WFS" version="2.0.0" outputFormat="application/json"
     xmlns:wfs="http://www.opengis.net/wfs/2.0"
     xmlns:fes="http://www.opengis.net/fes/2.0"
     xmlns:gml="http://www.opengis.net/gml/3.2"
-    xmlns:wkpb="http://wkpb.geonovum.nl">
+    xmlns:wkpb="http://brk-publiekrechtelijke-beperkingen-wkpb-v2-0.geonovum.nl">
   <wfs:Query typeNames="wkpb:pb_multipolygon" srsName="urn:ogc:def:crs:EPSG::28992">
     <wfs:PropertyName>grondslagCode</wfs:PropertyName>
     <wfs:PropertyName>grondslagOmschrijving</wfs:PropertyName>

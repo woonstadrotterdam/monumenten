@@ -15,7 +15,7 @@ from monumenten._api._kadaster import (
     _grondslagcode_filter,
 )
 
-_LAGEN = ("pb_multipolygon", "pb_multipoint", "pb_multilinestring")
+_LAGEN = ("pb_multipolygon", "pb_multilinestring")
 
 # Woorden waaraan een erfgoedbeperking in de grondslagomschrijving te herkennen is.
 # Op 6 november 2026 gaf alleen "monument" en "erfgoed" treffers buiten de bevraagde
@@ -32,7 +32,7 @@ _QUERY = """<?xml version="1.0" encoding="UTF-8"?>
 <wfs:GetFeature service="WFS" version="2.0.0" outputFormat="application/json" count="20"
     xmlns:wfs="http://www.opengis.net/wfs/2.0"
     xmlns:fes="http://www.opengis.net/fes/2.0"
-    xmlns:wkpb="http://wkpb.geonovum.nl">
+    xmlns:wkpb="http://brk-publiekrechtelijke-beperkingen-wkpb-v2-0.geonovum.nl">
   <wfs:Query typeNames="wkpb:{laag}">
     <wfs:PropertyName>grondslagCode</wfs:PropertyName>
     <wfs:PropertyName>grondslagOmschrijving</wfs:PropertyName>

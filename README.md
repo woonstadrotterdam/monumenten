@@ -273,7 +273,7 @@ De situering is niet altijd juist. Is het verblijfsobject toch het monument zelf
 | Bron                | Type       | Endpoint                                                                            |
 | ------------------- | ---------- | ----------------------------------------------------------------------------------- |
 | **Kadaster BAG**    | WFS (PDOK) | `https://service.pdok.nl/kadaster/bag/wfs/v2_0`                                     |
-| **Kadaster BRK-PB** | WFS (PDOK) | `https://service.pdok.nl/kadaster/brk-publiekrechtelijke-beperkingen-wkpb/wfs/v1_0` |
+| **Kadaster BRK-PB** | WFS (PDOK) | `https://service.pdok.nl/kadaster/brk-publiekrechtelijke-beperkingen-wkpb/wfs/v2_0` |
 | **RCE**             | SPARQL     | `https://api.linkeddata.cultureelerfgoed.nl/datasets/rce/cho/sparql`                |
 
 ### Groeperen van verzoeken
