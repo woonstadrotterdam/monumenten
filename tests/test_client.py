@@ -10,7 +10,11 @@ import pytest
 import pytest_asyncio
 from shapely.geometry import box
 
-from monumenten import MonumentenClient, MonumentStatusOnbepaaldWarning
+from monumenten import (
+    GeenAdrespuntWarning,
+    MonumentenClient,
+    MonumentStatusOnbepaaldWarning,
+)
 from monumenten._api._provincies import ProvincialeMonumentenError
 
 
@@ -18,6 +22,44 @@ from monumenten._api._provincies import ProvincialeMonumentenError
 async def client():
     async with MonumentenClient() as client:
         yield client
+
+
+@pytest.mark.asyncio
+async def test_rijksmonument_nummer_is_numeriek_laagste(client: MonumentenClient):
+    """#70: de RCE noemt het adres van de Hervormde kerk in Pietersbierum bij
+    rijksmonument 8644, de kerk, en 512699, de kerktoren. Geen van beide heeft een
+    situering. Het numeriek laagste nummer telt; alfabetisch is "512699" lager."""
+    result = await client.process_from_list(["0070010000340109"])
+
+    assert result["0070010000340109"]["rijksmonument_nummer"] == "8644"
+
+
+@pytest.mark.asyncio
+async def test_rce_koppeling_met_situering_telt_niet(client: MonumentenClient):
+    """De RCE koppelt een verblijfsobject soms met een situering ("bij" of
+    "tegenover") aan een monument. Het monument staat dan bij dat adres; het
+    verblijfsobject is het monument niet."""
+    kerk_elsloo = "0085010000048316"
+    woning_sneek = "0091010000034796"
+    crackstate_heerenveen = "0074010000390940"
+
+    result = await client.process_from_list(
+        [kerk_elsloo, woning_sneek, crackstate_heerenveen]
+    )
+
+    # 514113 is de kerk zelf; de klokkenstoel ernaast (31720) heeft situering "bij"
+    assert result[kerk_elsloo]["rijksmonument_nummer"] == "514113"
+
+    # Een woning uit 1985 bij een ophaalbrug (514100). Het Kadaster bevestigt niets.
+    assert result[woning_sneek]["rijksmonument"] is False
+    assert result[woning_sneek]["rijksmonument_bron"] is None
+    assert result[woning_sneek]["rijksmonument_nummer"] is None
+
+    # De RCE noemt Crackstate alleen "bij" monument 21169, maar het Kadaster bevestigt
+    # de status. De RCE is dan geen bron; het nummer komt via de akte.
+    assert result[crackstate_heerenveen]["rijksmonument"] is True
+    assert result[crackstate_heerenveen]["rijksmonument_bron"] == ["Kadaster"]
+    assert result[crackstate_heerenveen]["rijksmonument_nummer"] == "21169"
 
 
 @pytest.mark.asyncio
@@ -66,10 +108,9 @@ async def test_process_from_list(client: MonumentenClient):
     assert result["0599010000281115"]["rijksmonument"] is False
     assert result["0599010000281115"]["rijksmonument_bron"] is None
     assert result["0599010000281115"]["rijksbeschermd_gezicht"] is True
-    assert (
-        result["0599010000281115"]["rijksbeschermd_gezicht_naam"]
-        == "Kralingen - Midden"
-    )
+    assert result["0599010000281115"]["rijksbeschermd_gezicht_naam"] == [
+        "Kralingen - Midden"
+    ]
 
     # Test gemeentelijk monument
     assert "0599010000076715" in result
@@ -102,21 +143,20 @@ async def test_process_from_list(client: MonumentenClient):
     assert result["0599010000146141"]["rijksmonument_bron"] is None
     assert result["0599010000146141"]["rijksbeschermd_gezicht"] is True
     assert result["0599010000146141"]["gemeentelijk_monument"] is True
-    assert (
-        result["0599010000146141"]["rijksbeschermd_gezicht_naam"]
-        == "Rotterdam - Waterproject"
-    )
+    assert result["0599010000146141"]["rijksbeschermd_gezicht_naam"] == [
+        "Rotterdam - Waterproject"
+    ]
     assert (
         result["0599010000146141"]["grondslag_gemeentelijk_monument"]
         == "Gemeentewet: Aanwijzing gemeentelijk monument (voorbescherming, aanwijzing, afschrift)"
     )
 
-    # Test rijksmonument volgens kadaster maar niet RCE
+    # Test rijksmonument volgens kadaster maar niet RCE: het nummer komt via de akte
     assert "0599010000341377" in result
     assert isinstance(result["0599010000341377"], dict)
     assert result["0599010000341377"]["rijksmonument"] is True
     assert result["0599010000341377"]["rijksmonument_bron"] == ["Kadaster"]
-    assert result["0599010000341377"]["rijksmonument_nummer"] is None
+    assert result["0599010000341377"]["rijksmonument_nummer"] == "513884"
     assert result["0599010000341377"]["rijksbeschermd_gezicht"] is False
     assert result["0599010000341377"]["rijksbeschermd_gezicht_naam"] is None
     assert result["0599010000341377"]["gemeentelijk_monument"] is False
@@ -226,11 +266,12 @@ async def test_process_from_df(client: MonumentenClient):
     # Test combined rijksmonument and beschermd gezicht
     assert result.iloc[2]["bag_verblijfsobject_id"] == "0599010000183527"
     assert bool(result.iloc[2]["rijksmonument"]) is True
-    assert result.iloc[2]["rijksmonument_nummer"] == "32807"
+    # Twee pakhuizen in één blok (32741 en 32807): het laagste nummer telt
+    assert result.iloc[2]["rijksmonument_nummer"] == "32741"
     assert result.iloc[2]["rijksmonument_bron"] == "RCE, Kadaster"
     assert (
         result.iloc[2]["rijksmonument_url"]
-        == "https://monumentenregister.cultureelerfgoed.nl/monumenten/32807"
+        == "https://monumentenregister.cultureelerfgoed.nl/monumenten/32741"
     )
     assert bool(result.iloc[2]["rijksbeschermd_gezicht"]) is True
     assert (
@@ -257,11 +298,11 @@ async def test_process_from_df(client: MonumentenClient):
         == "Gemeentewet: Aanwijzing gemeentelijk monument (voorbescherming, aanwijzing, afschrift)"
     )
 
-    # Test rijksmonument volgens kadaster maar niet RCE
+    # Test rijksmonument volgens kadaster maar niet RCE: het nummer komt via de akte
     assert result.iloc[5]["bag_verblijfsobject_id"] == "0599010000341377"
     assert bool(result.iloc[5]["rijksmonument"]) is True
     assert result.iloc[5]["rijksmonument_bron"] == "Kadaster"
-    assert pd.isna(result.iloc[5]["rijksmonument_nummer"])
+    assert result.iloc[5]["rijksmonument_nummer"] == "513884"
     assert bool(result.iloc[5]["rijksbeschermd_gezicht"]) is False
     assert pd.isna(result.iloc[5]["rijksbeschermd_gezicht_naam"])
     assert bool(result.iloc[5]["gemeentelijk_monument"]) is False
@@ -334,15 +375,22 @@ async def test_process_from_list_duplicate_handling(client: MonumentenClient):
     assert result["1916010000074542"]["rijksmonument"] is True
     assert result["1916010000074542"]["gemeentelijk_monument"] is True
     assert result["1916010000074542"]["rijksmonument_bron"] == ["Kadaster"]
-    assert result["1916010000074542"]["rijksmonument_nummer"] is None
-    assert result["1916010000074542"]["rijksmonument_url"] is None
+    # Sluisplein 16; de RCE noemt alleen nummer 14, het Kadaster het hele perceel
+    assert result["1916010000074542"]["rijksmonument_nummer"] == "25718"
+    assert (
+        result["1916010000074542"]["rijksmonument_url"]
+        == "https://monumentenregister.cultureelerfgoed.nl/monumenten/25718"
+    )
     assert result["1916010000074542"]["grondslag_gemeentelijk_monument"] is not None
     assert (
         "Gemeentewet" in result["1916010000074542"]["grondslag_gemeentelijk_monument"]
     )
     assert result["1916010000074542"]["rijksbeschermd_gezicht"] is True
     assert result["1916010000074542"]["rijksbeschermd_gezicht_naam"] is not None
-    assert "Leidschendam" in result["1916010000074542"]["rijksbeschermd_gezicht_naam"]
+    assert any(
+        "Leidschendam" in naam
+        for naam in result["1916010000074542"]["rijksbeschermd_gezicht_naam"]
+    )
 
 
 @pytest.mark.asyncio
@@ -401,7 +449,7 @@ async def test_process_from_df_duplicate_handling(client: MonumentenClient):
     assert bool(row["rijksmonument"]) is True
     assert bool(row["gemeentelijk_monument"]) is True
     assert row["rijksmonument_bron"] == "Kadaster"
-    assert pd.isna(row["rijksmonument_nummer"])
+    assert row["rijksmonument_nummer"] == "25718"
     assert not pd.isna(row["grondslag_gemeentelijk_monument"])
     assert "Gemeentewet" in row["grondslag_gemeentelijk_monument"]
     assert bool(row["rijksbeschermd_gezicht"]) is True
@@ -427,14 +475,13 @@ async def test_process_from_list_multiple_beschermd_gezichten(client: Monumenten
     assert result["0014010011011647"]["gemeentelijk_monument"] is True
     assert result["0014010011011647"]["rijksbeschermd_gezicht"] is True
 
-    # Controleer dat beschermd gezicht naam concatenated is
+    # Controleer dat de beschermde gezichten een lijst zijn, één naam per gezicht
     rijksbeschermd_gezicht_naam = result["0014010011011647"][
         "rijksbeschermd_gezicht_naam"
     ]
     assert rijksbeschermd_gezicht_naam is not None
-    assert "Groningen" in rijksbeschermd_gezicht_naam
-    assert "Schildersbuurt" in rijksbeschermd_gezicht_naam
-    assert ", " in rijksbeschermd_gezicht_naam  # Controleer concatenation
+    assert len(rijksbeschermd_gezicht_naam) > 1
+    assert any("Schildersbuurt" in naam for naam in rijksbeschermd_gezicht_naam)
 
     # Controleer gemeentelijk monument details
     assert result["0014010011011647"]["grondslag_gemeentelijk_monument"] is not None
@@ -611,6 +658,7 @@ async def test_voorbescherming_gemockt_df(client: MonumentenClient):
         "rijksbeschermd_gezicht_naam",
         "gemeentelijk_monument",
         "grondslag_gemeentelijk_monument",
+        "akte_gemeentelijk_monument",
         "provinciaal_monument",
         "provinciaal_monument_omschrijving",
     ]
@@ -640,6 +688,114 @@ async def test_voorbescherming_gemockt_df(client: MonumentenClient):
     assert bool(row["rijksmonument_voorbescherming"]) is True
 
 
+# Staat niet in de BAG (bijvoorbeeld "Niet gerealiseerd verblijfsobject"), maar
+# de RCE koppelt het wel aan een rijksmonument
+_VO_ZONDER_ADRESPUNT = "0599010000000009"
+
+
+@pytest.mark.asyncio
+async def test_zonder_adrespunt_geeft_false_en_waarschuwing(client: MonumentenClient):
+    """Zonder adrespunt zijn de statussen False en niet pd.NA, want de BAG gaf
+    antwoord; een rijksmonument van de RCE blijft True. Eén GeenAdrespuntWarning
+    noemt de ID's, en er volgt geen MonumentStatusOnbepaaldWarning."""
+    rijksmonumenten = [
+        {"identificatie": _VO_RCE_EN_EWD, "rijksmonument_nummer": "12345"},
+        {"identificatie": _VO_ZONDER_ADRESPUNT, "rijksmonument_nummer": "67890"},
+    ]
+    with (
+        _mock_api_met_voorbescherming(),
+        patch(
+            "monumenten._processing._query_rijksmonumenten",
+            AsyncMock(return_value=rijksmonumenten),
+        ),
+        warnings.catch_warnings(),
+    ):
+        warnings.simplefilter("error", MonumentStatusOnbepaaldWarning)
+        with pytest.warns(GeenAdrespuntWarning) as meldingen:
+            result = await client.process_from_df(
+                pd.DataFrame(
+                    {"bag_verblijfsobject_id": [_VO_ALLEEN_EWE, _VO_ZONDER_ADRESPUNT]}
+                ),
+                "bag_verblijfsobject_id",
+            )
+
+    assert len(meldingen) == 1
+    assert meldingen[0].message.verblijfsobject_ids == {"BAG": [_VO_ZONDER_ADRESPUNT]}
+    row = result.set_index("bag_verblijfsobject_id").loc[_VO_ZONDER_ADRESPUNT]
+    assert bool(row["rijksmonument"]) is True
+    assert row["rijksmonument_bron"] == "RCE"
+    for status in (
+        "rijksmonument_voorbescherming",
+        "rijksbeschermd_gezicht",
+        "gemeentelijk_monument",
+        "provinciaal_monument",
+    ):
+        assert row[status] is not pd.NA, status
+        assert bool(row[status]) is False, status
+
+
+@pytest.mark.asyncio
+async def test_zonder_adrespunt_en_mislukte_verwerking(client: MonumentenClient):
+    """Mislukt de verwerking van een ID zonder adrespunt ook na de herkansing, dan
+    zijn zijn statussen pd.NA. De GeenAdrespuntWarning noemt het ID; de
+    MonumentStatusOnbepaaldWarning meldt de mislukte verwerking."""
+    from monumenten import _processing
+
+    echte_process_batch = _processing._process_batch
+
+    async def process_batch(session, batch, brk_pb_adrespunten, uitval):
+        if _VO_ZONDER_ADRESPUNT in batch:
+            raise ValueError("onverwacht")
+        return await echte_process_batch(session, batch, brk_pb_adrespunten, uitval)
+
+    with (
+        _mock_api_met_voorbescherming(),
+        # Eén ID per batch, zodat alleen de batch met het ID zonder adrespunt faalt
+        patch("monumenten._processing._QUERY_BATCH_GROOTTE", 1),
+        patch("monumenten._processing._process_batch", side_effect=process_batch),
+        warnings.catch_warnings(record=True) as meldingen,
+    ):
+        warnings.simplefilter("always")
+        result = await client.process_from_df(
+            pd.DataFrame(
+                {"bag_verblijfsobject_id": [_VO_ALLEEN_EWE, _VO_ZONDER_ADRESPUNT]}
+            ),
+            "bag_verblijfsobject_id",
+        )
+
+    rijen = result.set_index("bag_verblijfsobject_id")
+    for status in (
+        "rijksmonument",
+        "rijksmonument_voorbescherming",
+        "gemeentelijk_monument",
+    ):
+        assert rijen.loc[_VO_ZONDER_ADRESPUNT, status] is pd.NA, status
+    assert bool(rijen.loc[_VO_ALLEEN_EWE, "rijksmonument"]) is True
+
+    zonder_adrespunt = [
+        m.message for m in meldingen if isinstance(m.message, GeenAdrespuntWarning)
+    ]
+    onbepaald = [
+        m.message
+        for m in meldingen
+        if isinstance(m.message, MonumentStatusOnbepaaldWarning)
+    ]
+    assert len(zonder_adrespunt) == 1
+    assert zonder_adrespunt[0].verblijfsobject_ids == {"BAG": [_VO_ZONDER_ADRESPUNT]}
+    assert len(onbepaald) == 1
+    assert onbepaald[0].verblijfsobject_ids == {"verwerking": [_VO_ZONDER_ADRESPUNT]}
+
+
+@pytest.mark.asyncio
+async def test_alle_adrespunten_geen_adrespunt_waarschuwing(client: MonumentenClient):
+    with _mock_api_met_voorbescherming(), warnings.catch_warnings():
+        warnings.simplefilter("error", GeenAdrespuntWarning)
+        await client.process_from_df(
+            pd.DataFrame({"bag_verblijfsobject_id": [_VO_ALLEEN_EWE]}),
+            "bag_verblijfsobject_id",
+        )
+
+
 @pytest.mark.asyncio
 async def test_voorbescherming_gemockt_vera(client: MonumentenClient):
     """Voorbescherming heeft geen VERA-code (EENHEIDMONUMENT kent geen voorbescherming)."""
@@ -663,7 +819,7 @@ def _mock_api_noord_holland_plat() -> Iterator[None]:
     beperkingen = [
         {
             "identificatie": _VO_HAARLEM,
-            "grondslagcode": "GG",
+            "grondslagcode": "GWA",
             "grondslag_gemeentelijk_monument": "Gemeentewet",
         },
     ]
@@ -830,7 +986,7 @@ async def test_process_from_list_adrespunten_op_een_lijn(client: MonumentenClien
 
 
 def _gevarieerd_resultaat() -> pd.DataFrame:
-    """Bouw een resultaat zoals ``process_from_df`` het geeft, met alle combinaties.
+    """Bouw een resultaat zoals ``_verwerk`` het geeft, met alle combinaties.
 
     Elke combinatie van bron, beschermd gezicht, gemeentelijk monument, provinciaal
     monument (ook ``pd.NA``) en voorbescherming komt voor. Het verblijfsobject met
@@ -859,14 +1015,17 @@ def _gevarieerd_resultaat() -> pd.DataFrame:
                 "rijksmonument_url": pd.NA,
                 "rijksmonument_voorbescherming": voorbescherming,
                 "rijksbeschermd_gezicht": gezicht,
-                "rijksbeschermd_gezicht_naam": "Gezicht" if gezicht else pd.NA,
+                "rijksbeschermd_gezicht_naam": ["Gezicht"] if gezicht else pd.NA,
                 "gemeentelijk_monument": gemeentelijk,
                 "grondslag_gemeentelijk_monument": (
                     "Gemeentewet" if gemeentelijk else pd.NA
                 ),
+                "akte_gemeentelijk_monument": (
+                    ["HYP4 79572/145"] if gemeentelijk else pd.NA
+                ),
                 "provinciaal_monument": provinciaal,
                 "provinciaal_monument_omschrijving": (
-                    "Provinciaal" if provinciaal is True else pd.NA
+                    ["Provinciaal"] if provinciaal is True else pd.NA
                 ),
             }
         )
@@ -923,13 +1082,13 @@ def _verwachte_vera(rij: dict) -> list | None:
 
 
 @contextmanager
-def _mock_process_from_df(result: pd.DataFrame) -> Iterator[None]:
-    """Laat ``process_from_df`` een vast resultaat geven, zonder netwerk."""
+def _mock_verwerk(result: pd.DataFrame) -> Iterator[None]:
+    """Laat ``_verwerk`` een vast resultaat geven, zonder netwerk."""
 
-    async def nep_process_from_df(self, df, verblijfsobject_id_col):
+    async def nep_verwerk(self, df, verblijfsobject_id_col):
         return result.copy()
 
-    with patch.object(MonumentenClient, "process_from_df", nep_process_from_df):
+    with patch.object(MonumentenClient, "_verwerk", nep_verwerk):
         yield
 
 
@@ -941,7 +1100,7 @@ async def test_process_from_list_vera_alle_combinaties(client: MonumentenClient)
     eerste rij, en de volgorde van de keys is die van de invoer.
     """
     result = _gevarieerd_resultaat()
-    with _mock_process_from_df(result):
+    with _mock_verwerk(result):
         vera = await client.process_from_list(
             result["bag_verblijfsobject_id"].tolist(), to_vera=True
         )
@@ -972,7 +1131,7 @@ async def test_process_from_list_vera_volgorde_en_bron(client: MonumentenClient)
         & rijen["provinciaal_monument"].fillna(False)
     ][0]
     onbepaald = rijen.index[rijen["provinciaal_monument"].isna()][0]
-    with _mock_process_from_df(result):
+    with _mock_verwerk(result):
         vera = await client.process_from_list(
             result["bag_verblijfsobject_id"].tolist(), to_vera=True
         )
