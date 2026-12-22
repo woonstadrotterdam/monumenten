@@ -35,6 +35,7 @@ def _trace_config(verzoeken: List[Dict[str, Any]]) -> aiohttp.TraceConfig:
             "status": None,
             "cache": None,
             "fout": None,
+            "body": False,
         }
         verzoeken.append(ctx.verzoek)
 
@@ -55,8 +56,10 @@ def _trace_config(verzoeken: List[Dict[str, Any]]) -> aiohttp.TraceConfig:
         ctx: SimpleNamespace,
         params: aiohttp.TraceResponseChunkReceivedParams,
     ) -> None:
-        # aiohttp meldt dit pas als de hele body binnen is
+        # aiohttp meldt dit pas als de hele body binnen is; breekt het lezen af, dan
+        # komt deze melding niet
         ctx.verzoek["eind"] = time.perf_counter()
+        ctx.verzoek["body"] = True
 
     async def uitzondering(
         _: aiohttp.ClientSession,

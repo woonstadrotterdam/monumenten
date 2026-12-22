@@ -24,7 +24,8 @@ jobs:
   meten:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Eén meting tegelijk voor alle PR's, zodat ze niet samen de Kadaster-limiet opmaken
+    # Eén meting tegelijk voor alle PR's, zodat twee metingen de API's niet tegelijk
+    # belasten en elkaars tijden niet beïnvloeden
     concurrency:
       group: benchmark-kadaster
 

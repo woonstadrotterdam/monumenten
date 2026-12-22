@@ -158,12 +158,19 @@ def _trek_steekproeven(
 
 
 def _onderdeel(verzoek: Dict[str, Any]) -> str:
-    """Het onderdeel van een verzoek: de host, of bij PDOK de dienst achter de host."""
-    if verzoek["host"] == PDOK_HOST:
-        for begin, onderdeel in PDOK_ONDERDELEN.items():
-            if verzoek.get("pad", "").startswith(begin):
-                return onderdeel
-    return str(verzoek["host"])
+    """Het onderdeel van een verzoek: de host, of bij PDOK de dienst achter de host.
+
+    Een PDOK-dienst die niet in PDOK_ONDERDELEN staat, krijgt de host plus de eerste
+    twee delen van het pad, zodat elke onbekende dienst een eigen regel krijgt.
+    """
+    host = str(verzoek["host"])
+    if host != PDOK_HOST:
+        return host
+    pad = verzoek.get("pad", "")
+    for begin, onderdeel in PDOK_ONDERDELEN.items():
+        if pad.startswith(begin):
+            return onderdeel
+    return host + "/" + "/".join(pad.strip("/").split("/")[:2])
 
 
 def _meet_ronde(versie: Versie, ids: List[str], tmp: Path) -> Dict[str, Any]:
@@ -200,15 +207,35 @@ def _meet_ronde(versie: Versie, ids: List[str], tmp: Path) -> Dict[str, Any]:
 
 
 def _gelukt(verzoek: Dict[str, Any]) -> bool:
-    """Of een verzoek een antwoord kreeg van de host die het vroeg.
+    """Of een verzoek een volledig antwoord kreeg van de host die het vroeg.
 
-    Een redirect naar een andere host, zoals een aanmelding, telt als mislukt.
+    Een redirect naar een andere host, zoals een aanmelding, telt als mislukt. Een
+    antwoord waarvan de body niet helemaal binnenkwam ook.
     """
     return (
         verzoek["status"] == 200
         and not verzoek["fout"]
+        and verzoek.get("body", False)
         and verzoek.get("eind_host", verzoek["host"]) == verzoek["host"]
     )
+
+
+def _zonder_antwoord(resultaten: List[Dict[str, Any]]) -> List[str]:
+    """Onderdelen die bij beide versies geen enkel volledig antwoord gaven.
+
+    Zo'n onderdeel heeft een storing buiten de package, bijvoorbeeld een bron die
+    een aanmelding vraagt. Het zegt niets over het verschil tussen de versies.
+    """
+    gelukt: Dict[str, Dict[str, bool]] = {}
+    for r in resultaten:
+        for v in r["verzoeken"]:
+            per_versie = gelukt.setdefault(v["onderdeel"], {})
+            per_versie[r["versie"]] = per_versie.get(r["versie"], False) or _gelukt(v)
+    return [
+        onderdeel
+        for onderdeel, per_versie in gelukt.items()
+        if len(per_versie) == 2 and not any(per_versie.values())
+    ]
 
 
 def _meetverzoeken(ronde: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -240,8 +267,9 @@ def _bron(onderdeel: str) -> Tuple[str, str, str]:
         (
             onderdeel,
             onderdeel,
-            "Een onderdeel zonder naam is een host die de benchmark nog niet kent; "
-            "voeg een naam toe aan `BRONNEN` in `benchmarks/snelheid.py`.",
+            "Een onderdeel zonder naam is een host of PDOK-dienst die de benchmark nog "
+            "niet kent; voeg een naam toe aan `BRONNEN` in `benchmarks/snelheid.py`, en "
+            "bij PDOK ook het begin van het pad aan `PDOK_ONDERDELEN`.",
         ),
     )
 
@@ -477,14 +505,19 @@ def _rapport(
     def per_versie(tel: Dict[str, int]) -> str:
         return f"{basis.naam} {tel[basis.naam]}, {kandidaat.naam} {tel[kandidaat.naam]}"
 
+    zonder_antwoord = _zonder_antwoord(resultaten)
     cache: Dict[str, int] = {}
     mislukt: Dict[str, int] = {}
     for versie in versies:
         eigen = [r for r in resultaten if r["versie"] == versie.naam]
         meet = [v for r in eigen for v in _meetverzoeken(r)]
         cache[versie.naam] = sum(v["cache"] == "HIT" for v in meet)
+        # een onderdeel zonder antwoord staat apart in het rapport
         mislukt[versie.naam] = sum(
-            not _gelukt(v) for r in eigen for v in r["verzoeken"]
+            not _gelukt(v)
+            for r in eigen
+            for v in r["verzoeken"]
+            if v["onderdeel"] not in zonder_antwoord
         )
     problemen = []
     if sum(cache.values()):
@@ -513,6 +546,14 @@ def _rapport(
             "✅ De meting is betrouwbaar: geen antwoorden uit de cache van RCE en "
             "geen mislukte verzoeken. PDOK meldt niet of een antwoord uit de cache "
             "komt."
+        ]
+    if zonder_antwoord:
+        betrouwbaarheid += [
+            "",
+            "ℹ️ "
+            + opsomming([_bron(o)[1] for o in zonder_antwoord])
+            + " gaf bij beide versies geen antwoord. Dat ligt aan de bron, niet aan "
+            "deze PR; de tabel kan dat onderdeel daarom niet vergelijken.",
         ]
 
     n = (

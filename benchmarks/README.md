@@ -26,7 +26,7 @@ Een volledige meting duurt ongeveer 5 minuten, of ongeveer 8 als er doorgemeten 
 
   Het ophalen van de beschermde gezichten bij het opstarten telt niet mee.
 
-- **Onderdelen:** Kadaster (WKPB), BAG en RCE staan altijd in de tabel. Kadaster en BAG gebruiken allebei de host `service.pdok.nl`; het begin van het pad onderscheidt ze (`PDOK_ONDERDELEN` in `snelheid.py`). Roept een versie nog een andere host of dienst aan, dan krijgt die ook een regel. Een leesbare naam en uitleg staan in `BRONNEN` in `snelheid.py`; zonder die naam staat de hostnaam in de tabel.
+- **Onderdelen:** Kadaster (WKPB), BAG en RCE staan altijd in de tabel. Kadaster en BAG gebruiken allebei de host `service.pdok.nl`; het begin van het pad onderscheidt ze (`PDOK_ONDERDELEN` in `snelheid.py`). Roept een versie nog een andere host of PDOK-dienst aan, dan krijgt die ook een regel. Een onbekende PDOK-dienst heet dan naar de host en het begin van het pad. Een leesbare naam en uitleg staan in `BRONNEN` in `snelheid.py`; zonder die naam staat de hostnaam in de tabel.
 - **Verschil:** het verschil staat als percentage. De API's zijn niet op elk moment even snel, dus een verschil kan toeval zijn. Daarom berekent het script ook tussen welke waarden het echte verschil met 90% zekerheid ligt. Verzoeken uit dezelfde ronde lijken op elkaar, omdat de API op dat moment even snel of traag is. De berekening (een bootstrap) trekt daarom eerst rondes en pas daarbinnen verzoeken; anders wordt de marge te smal en volgen er vaker onterechte waarschuwingen.
 - **Oordeel per onderdeel:**
 
@@ -34,8 +34,8 @@ Een volledige meting duurt ongeveer 5 minuten, of ongeveer 8 als er doorgemeten 
   - ❔ mogelijk trager: minstens 20% trager gemeten, maar het kan toeval zijn. Dan meet het script voor die soort adressen automatisch nog eens zoveel, met nieuwe adressen, en beoordeelt het beide metingen samen. Blijft het ❔, start de benchmark dan opnieuw.
   - ✅ geen duidelijk verschil.
   - 🚀 sneller: minstens 20% sneller, en ook in het ongunstigste geval nog sneller.
-  - 🆕 nieuw onderdeel: alleen de nieuwe versie roept deze host aan, dus er is niets om mee te vergelijken. De tabel toont wel hoe lang de verzoeken duren.
-  - ➖ niet meer gebruikt: alleen de oude versie roept deze host aan.
+  - 🆕 nieuw onderdeel: alleen de nieuwe versie gebruikt dit onderdeel, dus er is niets om mee te vergelijken. De tabel toont wel hoe lang de verzoeken duren.
+  - ➖ niet meer gebruikt: alleen de oude versie gebruikt dit onderdeel.
 
 - **Tempo:** het script start de rondes na elkaar, zonder eigen pauzes. De package beperkt zelf het aantal parallelle verzoeken. PDOK noemt geen limiet per minuut.
 
@@ -46,6 +46,7 @@ De API's cachen antwoorden op exact dezelfde query, minstens 15 minuten. Ook een
 - **Eigen steekproef:** elke versie krijgt een eigen steekproef, bij elke run opnieuw getrokken.
 - **Willekeurige seed:** de seed komt nooit uit een commit of run-ID. Een herhaalde run zou anders dezelfde queries sturen.
 - **Controle:** het rapport telt de antwoorden van RCE met `x-t-cache: HIT`. PDOK meldt niet of een antwoord uit de cache komt; daar helpt alleen de eigen steekproef.
+- **Storing bij een bron:** geeft een onderdeel bij beide versies geen enkel antwoord, bijvoorbeeld omdat de bron een aanmelding vraagt, dan noemt het rapport dat apart. Die verzoeken tellen niet mee als mislukt, want ze zeggen niets over het verschil tussen de versies.
 
 Eerdere runs kunnen adressen in de pool opwarmen, maar dat raakt beide versies even hard.
 
