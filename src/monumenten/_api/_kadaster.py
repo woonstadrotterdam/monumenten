@@ -1,384 +1,400 @@
 import asyncio
-import collections
 import logging
-import time
-from typing import Any, Deque, Dict, List, Optional
+import math
+from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar
 
 import aiohttp
+import geopandas as gpd
 
-from monumenten._api._accept_encoding_middleware import accept_encoding_middleware
-from monumenten._api._backoff import (
-    KKG_MAX_REQUESTS_PER_MINUTE,
-    MAX_ATTEMPTS,
-    MAX_SPLIT_DEPTH,
-    MIN_BATCH_SIZE,
-    RATE_LIMIT_SLEEP_SECONDS,
-    RETRYABLE_NETWORK_EXCEPTIONS,
-    RETRYABLE_STATUS_CODES,
-    RETRY_SLEEP_SECONDS,
+from monumenten._api._backoff import AfgekaptAntwoordError, met_retries
+from monumenten._bronfouten import BAG, BRK_PB, Bronuitval
+
+# De PDOK WFS-endpoints van de twee stappen: eerst de BAG, dan de BRK-PB
+_BAG_ENDPOINT = "https://service.pdok.nl/kadaster/bag/wfs/v2_0"
+_BRK_PB_ENDPOINT = (
+    "https://service.pdok.nl/kadaster/brk-publiekrechtelijke-beperkingen-wkpb/wfs/v2_0"
 )
 
-# New endpoints following the BAG LV + KKG two-stage approach
-_BAG_LV_ENDPOINT = "https://api.labs.kadaster.nl/datasets/bag/lv/services/baglv/sparql"
-_KKG_ENDPOINT = "https://data.kkg.kadaster.nl/service/sparql"
+# De BAG WFS weigert een filter met enkele honderden ID's
+_MAX_PER_BAG_REQUEST = 100
+_MAX_PER_BRK_PB_REQUEST = 500
+# De BRK-PB WFS doorzoekt de omhullende rechthoek van alle adrespunten in een request.
+# De duur groeit met het aantal adrespunten maal de oppervlakte van die rechthoek;
+# boven deze waarde (adrespunten × km²) zijn twee kleinere requests sneller dan één.
+_MAX_ADRESPUNTEN_KEER_KM2 = 150_000
+# Een WFS response bevat maximaal 1000 features; bij meer is het resultaat afgekapt
+_WFS_MAX_FEATURES = 1000
 
-# Stage 1 – BAG LV: verblijfsobject ID -> Nummeraanduiding URI
-_BAG_NUMMERAANDUIDING_QUERY_TEMPLATE = """
-PREFIX bag: <https://bag.basisregistraties.overheid.nl/def/bag#>
-PREFIX nen3610: <http://modellen.geostandaarden.nl/def/nen3610#>
+_RD = "EPSG:28992"
 
-SELECT DISTINCT ?voId ?nummeraanduiding
-WHERE {{
-  VALUES ?voId {{ {id_values} }}
-
-  ?vo a bag:Verblijfsobject ;
-      nen3610:identificatie ?voId ;
-      bag:heeftAlsHoofdadres ?nummeraanduiding .
-}}
+# Stap 1 – BAG: verblijfsobject ID -> adrespunt
+_BAG_VERBLIJFSOBJECTEN_QUERY_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
+<wfs:GetFeature service="WFS" version="2.0.0" outputFormat="application/json"
+    xmlns:wfs="http://www.opengis.net/wfs/2.0"
+    xmlns:fes="http://www.opengis.net/fes/2.0"
+    xmlns:bag="http://bag.geonovum.nl">
+  <wfs:Query typeNames="bag:verblijfsobject" srsName="urn:ogc:def:crs:EPSG::28992">
+    <wfs:PropertyName>identificatie</wfs:PropertyName>
+    <wfs:PropertyName>geom</wfs:PropertyName>
+    <fes:Filter>{identificatie_filter}</fes:Filter>
+  </wfs:Query>
+</wfs:GetFeature>
 """
 
-# Stage 2 – KKG: Nummeraanduiding URI -> geometrie + beperkingen
-_KKG_VERBLIJFSOBJECTEN_QUERY_TEMPLATE = """
-PREFIX imx: <http://modellen.geostandaarden.nl/def/imx-geo#>
-PREFIX prov: <http://www.w3.org/ns/prov#>
-PREFIX geo: <http://www.opengis.net/ont/geosparql#>
+_IDENTIFICATIE_FILTER_TEMPLATE = (
+    "<fes:PropertyIsEqualTo>"
+    "<fes:ValueReference>identificatie</fes:ValueReference>"
+    "<fes:Literal>{identificatie}</fes:Literal>"
+    "</fes:PropertyIsEqualTo>"
+)
 
-SELECT DISTINCT ?nummeraanduiding ?verblijfsobjectWKT ?grondslagcode ?grondslag_gemeentelijk_monument
-WHERE {{
-  VALUES ?nummeraanduiding {{ {nummeraanduiding_values} }}
+# Kadaster grondslagcodes (publiekrechtelijke beperkingen, BRK) waar een status van
+# afhangt. Alleen deze codes worden bij de BRK-PB opgevraagd. Een live test
+# (tests/test_grondslagcodes.py) faalt als de BRK-PB een monumentcode kent die hier
+# ontbreekt.
+# EWE: Erfgoedwet, afschrift inschrijving in het rijksmonumentenregister -> rijksmonument
+# (art. 1.1 Erfgoedwet)
+_RIJKSMONUMENT_GRONDSLAGCODES = ["EWE"]
+# EWD: Erfgoedwet, toezending ontwerpbesluit aanwijzing (voorbescherming) -> nog geen
+# rijksmonument, zie rijksmonument_voorbescherming
+_VOORBESCHERMING_GRONDSLAGCODES = ["EWD"]
+# GWA: Gemeentewet, aanwijzing gemeentelijk monument (bundelt voorbescherming,
+# aanwijzing en afschrift)
+_GEMEENTELIJK_GRONDSLAGCODES = ["GWA"]
+_RELEVANTE_GRONDSLAGCODES = (
+    _RIJKSMONUMENT_GRONDSLAGCODES
+    + _VOORBESCHERMING_GRONDSLAGCODES
+    + _GEMEENTELIJK_GRONDSLAGCODES
+)
 
-  # Adres gekoppeld aan BAG Nummeraanduiding via prov:wasDerivedFrom
-  ?adres a imx:Adres ;
-         prov:wasDerivedFrom ?nummeraanduiding ;
-         geo:hasGeometry/geo:asWKT ?verblijfsobjectWKT .
 
-  # Eventuele beperkingen via Gebouw -> Perceel -> Beperking
-  OPTIONAL {{
-    ?gebouw a imx:Gebouw ;
-            imx:heeftAlsAdres ?adres ;
-            imx:bevindtZichOpPerceel ?perceel .
+def _grondslagcode_filter(codes: List[str]) -> str:
+    """Geef het FES-filter dat beperkingen met een van de grondslagcodes selecteert.
 
-    OPTIONAL {{
-      ?beperking imx:isBeperkingOpPerceel ?perceel .
-      ?beperking imx:grondslagcode ?grondslagcode .
-      ?beperking imx:grondslag ?grondslag_gemeentelijk_monument .
-      VALUES ?grondslagcode {{
-        "GG"  # Besluit monument, Gemeentewet
-        "GWA" # Gemeentewet: Aanwijzing gemeentelijk monument (voorbescherming, aanwijzing, afschrift)
-        "EWE" # Erfgoedwet: Afschrift inschrijving monument of archeologisch monument in rijksmonumentenregister door minister OCW
-        "EWD" # Erfgoedwet: Toezending ontwerpbesluit aanwijzing rijksmonument door minister OCW (voorbescherming)
-      }}
-    }}
-  }}
-}}
-"""
+    Args:
+        codes (List[str]): De grondslagcodes, minstens één
 
-_kadaster_semaphore: Optional[asyncio.Semaphore] = None
+    Returns:
+        str: Eén ``fes:PropertyIsEqualTo``, of bij meerdere codes een ``fes:Or``
+            daarvan (een ``fes:Or`` vereist minimaal twee filters)
+    """
+    filters = [
+        "<fes:PropertyIsEqualTo>"
+        "<fes:ValueReference>grondslagCode</fes:ValueReference>"
+        f"<fes:Literal>{code}</fes:Literal>"
+        "</fes:PropertyIsEqualTo>"
+        for code in codes
+    ]
+    return filters[0] if len(filters) == 1 else f"<fes:Or>{''.join(filters)}</fes:Or>"
 
-# Starttijden van KKG requests in de afgelopen minuut, gedeeld over alle batches
-_kkg_request_times: Deque[float] = collections.deque()
 
-# Create a module-level logger
+# Stap 2 – BRK-PB: adrespunten -> beperkingen
+# Een beperking geldt voor haar beperkingsgebied (BAG-pand, BGT-object, handmatige
+# contour of het perceel zelf). De WFS geeft alle monumentbeperkingen terug waarvan
+# het gebied minstens één van de adrespunten raakt; welk adrespunt binnen welk gebied
+# ligt wordt daarna lokaal bepaald (zie _koppel_beperkingen).
+# Alleen pb_multipolygon wordt bevraagd, niet pb_multilinestring:
+# een adrespunt ligt niet zinvol binnen een lijn. De oude KKG-query
+# (geof:sfWithin) had dezelfde beperking.
+_BRK_PB_BEPERKINGEN_QUERY_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
+<wfs:GetFeature service="WFS" version="2.0.0" outputFormat="application/json"
+    xmlns:wfs="http://www.opengis.net/wfs/2.0"
+    xmlns:fes="http://www.opengis.net/fes/2.0"
+    xmlns:gml="http://www.opengis.net/gml/3.2"
+    xmlns:wkpb="http://brk-publiekrechtelijke-beperkingen-wkpb-v2-0.geonovum.nl">
+  <wfs:Query typeNames="wkpb:pb_multipolygon" srsName="urn:ogc:def:crs:EPSG::28992">
+    <wfs:PropertyName>grondslagCode</wfs:PropertyName>
+    <wfs:PropertyName>grondslagOmschrijving</wfs:PropertyName>
+    <!-- De akte, bijvoorbeeld "HYP4 82963/052"; de RCE legt per rijksmonument dezelfde vast -->
+    <wfs:PropertyName>gebaseerdOpStuk</wfs:PropertyName>
+    <wfs:PropertyName>geom</wfs:PropertyName>
+    <fes:Filter>
+      <fes:And>
+        {grondslagcode_filter}
+        <fes:Intersects>
+          <fes:ValueReference>geom</fes:ValueReference>
+          <gml:MultiPoint gml:id="adrespunten" srsName="urn:ogc:def:crs:EPSG::28992">
+            {adrespunten}
+          </gml:MultiPoint>
+        </fes:Intersects>
+      </fes:And>
+    </fes:Filter>
+  </wfs:Query>
+</wfs:GetFeature>
+""".replace("{grondslagcode_filter}", _grondslagcode_filter(_RELEVANTE_GRONDSLAGCODES))
+
+_ADRESPUNT_TEMPLATE = (
+    "<gml:pointMember>"
+    '<gml:Point gml:id="adrespunt.{nummer}"><gml:pos>{x} {y}</gml:pos></gml:Point>'
+    "</gml:pointMember>"
+)
+
+_Adrespunten = Dict[str, Tuple[float, float]]
+
+# Verschuiving van het hulppunt dat een lijnvormige puntenset een rechthoek maakt
+_HULPPUNT_VERSCHUIVING_M = 0.01
+
 logger = logging.getLogger("monumenten.api.kadaster")
 
-
-def _get_semaphore(loop: asyncio.AbstractEventLoop) -> asyncio.Semaphore:
-    global _kadaster_semaphore
-    if _kadaster_semaphore is None:
-        _kadaster_semaphore = asyncio.Semaphore(4)
-    return _kadaster_semaphore
+_T = TypeVar("_T")
 
 
-async def _wait_for_kkg_rate_limit() -> None:
-    """Wacht tot er een KKG request verstuurd mag worden (max KKG_MAX_REQUESTS_PER_MINUTE per 60s)."""
-    while True:
-        now = time.monotonic()
-        while _kkg_request_times and _kkg_request_times[0] <= now - 60:
-            _kkg_request_times.popleft()
-        if len(_kkg_request_times) < KKG_MAX_REQUESTS_PER_MINUTE:
-            _kkg_request_times.append(now)
-            return
-        await asyncio.sleep(_kkg_request_times[0] + 60 - now)
+def _in_groepen(items: List[_T], grootte: int) -> List[List[_T]]:
+    """Verdeel een lijst in opeenvolgende groepen van hooguit ``grootte``."""
+    return [items[i : i + grootte] for i in range(0, len(items), grootte)]
 
 
-def _is_rate_limited(error: BaseException) -> bool:
-    return isinstance(error, aiohttp.ClientResponseError) and error.status == 429
-
-
-async def _post_sparql_json(
+async def _post_wfs_json(
     session: aiohttp.ClientSession, endpoint: str, query: str, context: str
 ) -> Any:
-    """Generic helper to POST a SPARQL query and return JSON with exponential backoff retries."""
-    data = {"query": query, "format": "json"}
-    last_error: Optional[BaseException] = None
-    for poging in range(MAX_ATTEMPTS):
-        if endpoint == _KKG_ENDPOINT:
-            await _wait_for_kkg_rate_limit()
-        try:
-            async with session.post(
-                endpoint,
-                data=data,
-                # avoid zstd for this endpoint (see _accept_encoding_middleware)
-                middlewares=(accept_encoding_middleware,),
-            ) as response:
-                response.raise_for_status()
-                if poging >= 1:
-                    logger.info(
-                        "Poging %d/%d voor %s geslaagd na eerdere mislukking",
-                        poging + 1,
-                        MAX_ATTEMPTS,
-                        context,
-                    )
-                return await response.json()
-        except aiohttp.ClientResponseError as e:
-            last_error = e
-            if e.status not in RETRYABLE_STATUS_CODES:
-                logger.error(
-                    "Niet-herhaalbare HTTP-fout voor %s: %s (status %s)",
-                    context,
-                    str(e),
-                    e.status,
-                )
-                raise
-            if poging == MAX_ATTEMPTS - 1:
-                logger.error(
-                    "Alle %d pogingen voor %s mislukt tegen %s: %s",
-                    MAX_ATTEMPTS,
-                    context,
-                    endpoint,
-                    str(e),
-                )
-                raise
-            wacht = RETRY_SLEEP_SECONDS
-            if e.status == 429:
-                retry_after = e.headers.get("Retry-After", "") if e.headers else ""
-                wacht = (
-                    int(retry_after)
-                    if retry_after.isdigit()
-                    else RATE_LIMIT_SLEEP_SECONDS
-                )
-            logger.warning(
-                "Poging %d/%d voor %s mislukt: %s. Opnieuw proberen over %ds...",
-                poging + 1,
-                MAX_ATTEMPTS,
-                context,
-                str(e),
-                wacht,
-            )
-            await asyncio.sleep(wacht)
-        except RETRYABLE_NETWORK_EXCEPTIONS as e:
-            last_error = e
-            if poging == MAX_ATTEMPTS - 1:
-                logger.error(
-                    "Alle %d pogingen voor %s mislukt (netwerk/verbinding): %s",
-                    MAX_ATTEMPTS,
-                    context,
-                    str(e),
-                )
-                raise
-            logger.warning(
-                "Poging %d/%d voor %s mislukt (netwerk): %s. Opnieuw proberen over %ds...",
-                poging + 1,
-                MAX_ATTEMPTS,
-                context,
-                str(e),
-                RETRY_SLEEP_SECONDS,
-            )
-            await asyncio.sleep(RETRY_SLEEP_SECONDS)
-    if last_error is not None:
-        raise last_error
-    raise RuntimeError("Geen response ontvangen")
+    """POST een WFS GetFeature-query en geef de JSON, met retries (zie _backoff)."""
+
+    async def post() -> Any:
+        async with session.post(
+            endpoint, data=query, headers={"Content-Type": "application/xml"}
+        ) as response:
+            response.raise_for_status()
+            return await response.json()
+
+    return await met_retries(post, context)
 
 
-async def _query_kkg(
-    session: aiohttp.ClientSession,
-    na_to_vo_ids: Dict[str, List[str]],
-    *,
-    _depth: int = 0,
-) -> List[Dict[str, Any]]:
-    """Stage 2: query KKG for given nummeraanduiding URIs.
-    Bij falen na retries wordt de set nummeraanduidingen in tweeën gesplitst en opnieuw geprobeerd,
-    behalve bij een rate limit (429): splitsen levert dan alleen meer requests op.
+def _punten_voor_query(adrespunten: _Adrespunten) -> List[Tuple[float, float]]:
+    """Geef de punten voor het BRK-PB request, zo nodig met een hulppunt.
+
+    De BRK-PB WFS vindt niets als alle punten exact op één horizontale of verticale
+    lijn liggen, zodat de omhullende rechthoek geen breedte of hoogte heeft. Gemeten
+    op 5 november 2026: 500 punten op één horizontale lijn door Amsterdam gaven 0
+    beperkingen, met één extra punt 1 cm hoger 111. Bij adrespunten op hele meters
+    (zoals in Amsterdam en Maastricht) liggen de adressen van één pand vaak zo.
+    Een los punt (rechthoek zonder breedte én hoogte) werkt wel.
+
+    Een hulppunt naast de lijn maakt er een rechthoek van. Het hulppunt kan extra
+    beperkingen opleveren, maar die vallen weg in _koppel_beperkingen, dat alleen naar
+    de echte adrespunten kijkt.
     """
-    na_uris = list(na_to_vo_ids.keys())
-    try:
-        async with _get_semaphore(asyncio.get_running_loop()):
-            nummeraanduiding_values = " ".join(f"<{uri}>" for uri in na_uris)
-            kkg_query = _KKG_VERBLIJFSOBJECTEN_QUERY_TEMPLATE.format(
-                nummeraanduiding_values=nummeraanduiding_values
-            )
-
-            kkg_data = await _post_sparql_json(
-                session, _KKG_ENDPOINT, kkg_query, "KKG verblijfsobjecten query"
-            )
-
-            kkg_results: List[Dict[str, Any]] = []
-            if isinstance(kkg_data, list):
-                kkg_results = kkg_data
-            elif isinstance(kkg_data, dict):
-                bindings = kkg_data.get("results", {}).get("bindings", [])
-                for b in bindings:
-                    kkg_results.append(
-                        {
-                            "nummeraanduiding": b.get("nummeraanduiding", {})
-                            .get("value", "")
-                            .strip(),
-                            "verblijfsobjectWKT": b.get("verblijfsobjectWKT", {}).get(
-                                "value", ""
-                            ),
-                            "grondslagcode": b.get("grondslagcode", {}).get(
-                                "value", ""
-                            ),
-                            "grondslag_gemeentelijk_monument": b.get(
-                                "grondslag_gemeentelijk_monument", {}
-                            ).get("value", ""),
-                        }
-                    )
-
-            if not kkg_results:
-                # Geen geometrie/beperkingen gevonden in KKG
-                return []
-
-            resultaten: List[Dict[str, Any]] = []
-            for row in kkg_results:
-                na_uri = row.get("nummeraanduiding", "")
-                if not na_uri:
-                    continue
-                vo_ids = na_to_vo_ids.get(na_uri, [])
-                if not vo_ids:
-                    continue
-                for vo_id in vo_ids:
-                    resultaten.append(
-                        {
-                            "identificatie": vo_id,
-                            "verblijfsobjectWKT": row.get("verblijfsobjectWKT"),
-                            "grondslagcode": row.get("grondslagcode") or None,
-                            "grondslag_gemeentelijk_monument": row.get(
-                                "grondslag_gemeentelijk_monument"
-                            )
-                            or None,
-                        }
-                    )
-            if _depth > 0:
-                logger.info(
-                    "KKG query geslaagd na splitsing (depth %d)",
-                    _depth,
-                )
-            return resultaten
-    except Exception as e:
-        if (
-            not _is_rate_limited(e)
-            and len(na_uris) > MIN_BATCH_SIZE
-            and _depth < MAX_SPLIT_DEPTH
-        ):
-            mid = len(na_uris) // 2
-            logger.info(
-                "KKG query mislukt, splitsen in 2 batches van %d en %d nummeraanduidingen (depth %d)",
-                mid,
-                len(na_uris) - mid,
-                _depth + 1,
-            )
-            left_na = {k: na_to_vo_ids[k] for k in na_uris[:mid]}
-            right_na = {k: na_to_vo_ids[k] for k in na_uris[mid:]}
-            left = await _query_kkg(session, left_na, _depth=_depth + 1)
-            right = await _query_kkg(session, right_na, _depth=_depth + 1)
-            return left + right
-        logger.warning(
-            "KKG query definitief overgeslagen voor %d nummeraanduidingen",
-            len(na_uris),
+    punten = list(adrespunten.values())
+    xs, ys = zip(*punten)
+    if len(set(punten)) > 1 and (min(xs) == max(xs) or min(ys) == max(ys)):
+        punten.append(
+            (min(xs) + _HULPPUNT_VERSCHUIVING_M, min(ys) + _HULPPUNT_VERSCHUIVING_M)
         )
+    return punten
+
+
+def _koppel_beperkingen(
+    adrespunten: _Adrespunten, beperkingen: List[Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    """Bepaal per adrespunt binnen welke beperkingsgebieden het ligt.
+
+    Een beperking telt alleen als het adrespunt binnen haar gebied ligt, anders krijgt
+    elk adres in een gebouw dat het perceel raakt de status.
+
+    Args:
+        adrespunten (_Adrespunten): Adrespunt (x, y in RD) per verblijfsobject ID
+        beperkingen (List[Dict[str, Any]]): GeoJSON features van de BRK-PB WFS
+
+    Returns:
+        List[Dict[str, Any]]: Eén rij per verblijfsobject en beperking, en één rij
+            zonder grondslag voor een verblijfsobject zonder beperking
+    """
+    xs, ys = zip(*adrespunten.values())
+    punten = gpd.GeoDataFrame(
+        {"identificatie": list(adrespunten)},
+        geometry=gpd.points_from_xy(xs, ys),
+        crs=_RD,
+    )
+    if beperkingen:
+        punten = punten.sjoin(
+            gpd.GeoDataFrame.from_features(beperkingen, crs=_RD),
+            how="left",
+            predicate="within",
+        )
+    gekoppeld = punten.reindex(
+        columns=[
+            "identificatie",
+            "grondslagCode",
+            "grondslagOmschrijving",
+            "gebaseerdOpStuk",
+        ]
+    ).astype(object)
+    return [
+        {
+            "identificatie": identificatie,
+            "grondslagcode": grondslagcode,
+            "grondslag_gemeentelijk_monument": grondslag,
+            "akte": akte,
+        }
+        for identificatie, grondslagcode, grondslag, akte in (
+            gekoppeld.where(gekoppeld.notna(), None).itertuples(index=False)
+        )
+    ]
+
+
+async def _query_beperkingen(
+    session: aiohttp.ClientSession,
+    adrespunten: _Adrespunten,
+    uitval: Bronuitval,
+) -> List[Dict[str, Any]]:
+    """Stap 2: vraag de BRK-PB om de beperkingen bij de adrespunten.
+
+    Eerst gaan alle requests de deur uit (zie _vraag_beperkingen), daarna wordt per
+    request bepaald binnen welke beperkingen de adrespunten liggen. Een fout bij dat
+    koppelen is geen uitval van de BRK-PB, die wel antwoord gaf: zij bereikt de
+    aanroeper, die de batch als mislukte verwerking vastlegt. Pas koppelen als alle
+    requests klaar zijn, voorkomt dat een request na zo'n fout nog ongezien doorloopt.
+
+    Args:
+        session (aiohttp.ClientSession): De sessie voor HTTP requests
+        adrespunten (_Adrespunten): Adrespunt (x, y in RD) per verblijfsobject ID
+        uitval (Bronuitval): Hierin legt de BRK-PB vast voor welke verblijfsobjecten
+            zij wel en geen antwoord gaf
+
+    Returns:
+        List[Dict[str, Any]]: Eén rij per verblijfsobject en beperking, en één rij
+            zonder grondslag voor een verblijfsobject zonder beperking. Zonder
+            antwoord van de BRK-PB volgen er voor een verblijfsobject geen rijen.
+    """
+    antwoorden = await _vraag_beperkingen(session, adrespunten, uitval)
+    return [
+        rij
+        for punten, beperkingen in antwoorden
+        for rij in _koppel_beperkingen(punten, beperkingen)
+    ]
+
+
+def _verdeel_in_requests(
+    punten: List[Tuple[str, Tuple[float, float]]],
+) -> List[List[str]]:
+    """Verdeel adrespunten in BRK-PB requests: de verblijfsobject ID's per request.
+
+    De BRK-PB WFS doorzoekt de omhullende rechthoek van alle adrespunten in een
+    request en wordt traag als die groot is. Opeenvolgende adrespunten horen daarom
+    bij elkaar te liggen; per request gaan er maximaal _MAX_PER_BRK_PB_REQUEST mee. Is
+    de rechthoek te groot voor het aantal adrespunten, dan wordt de set gesplitst op
+    de grootste sprong tussen twee opeenvolgende adrespunten.
+    """
+    if len(punten) > _MAX_PER_BRK_PB_REQUEST:
+        return [
+            request
+            for groep in _in_groepen(punten, _MAX_PER_BRK_PB_REQUEST)
+            for request in _verdeel_in_requests(groep)
+        ]
+    xs, ys = zip(*(punt for _, punt in punten))
+    omhullende_km2 = (max(xs) - min(xs)) * (max(ys) - min(ys)) / 1e6
+    if len(punten) * omhullende_km2 > _MAX_ADRESPUNTEN_KEER_KM2:
+        # Zoek de sprong in de middelste helft, zodat beide delen groot genoeg blijven
+        kwart = len(punten) // 4
+        sprong = max(
+            range(max(kwart, 1), len(punten) - kwart),
+            key=lambda i: math.dist(punten[i - 1][1], punten[i][1]),
+        )
+        return _verdeel_in_requests(punten[:sprong]) + _verdeel_in_requests(
+            punten[sprong:]
+        )
+    return [[identificatie for identificatie, _ in punten]]
+
+
+async def _vraag_beperkingen(
+    session: aiohttp.ClientSession,
+    adrespunten: _Adrespunten,
+    uitval: Bronuitval,
+) -> List[Tuple[_Adrespunten, List[Dict[str, Any]]]]:
+    """Vraag de BRK-PB om de beperkingen bij de adrespunten.
+
+    De adrespunten gaan in requests die ruimtelijk compact zijn (zie
+    _verdeel_in_requests). Retries, splitsen bij falen en overslaan bij een storing:
+    zie Bronuitval.bevraag. Geeft per beantwoorde request de adrespunten en de
+    GeoJSON features die de BRK-PB teruggaf.
+    """
+    if not adrespunten:
         return []
 
+    async def vraag(ids: List[str]) -> List[Tuple[_Adrespunten, List[Dict[str, Any]]]]:
+        punten = {i: adrespunten[i] for i in ids}
+        query = _BRK_PB_BEPERKINGEN_QUERY_TEMPLATE.format(
+            adrespunten="".join(
+                _ADRESPUNT_TEMPLATE.format(nummer=nummer, x=x, y=y)
+                for nummer, (x, y) in enumerate(_punten_voor_query(punten))
+            )
+        )
+        data = await _post_wfs_json(
+            session, _BRK_PB_ENDPOINT, query, "BRK-PB beperkingen query"
+        )
+        beperkingen = data["features"]
+        if len(beperkingen) >= _WFS_MAX_FEATURES:
+            # Eigen logregel: lukt splitsen niet meer (bijvoorbeeld bij één adrespunt
+            # met zoveel beperkingen), dan is anders alleen "definitief overgeslagen"
+            # te zien en niet waarom.
+            logger.warning(
+                "BRK-PB response afgekapt op %d features voor %d adrespunten",
+                len(beperkingen),
+                len(punten),
+            )
+            raise AfgekaptAntwoordError("BRK-PB response is afgekapt")
+        return [(punten, beperkingen)]
 
-async def _query_verblijfsobjecten(
+    delen = await asyncio.gather(
+        *(
+            uitval.bevraag(BRK_PB, ids, vraag)
+            for ids in _verdeel_in_requests(list(adrespunten.items()))
+        )
+    )
+    return [antwoord for deel in delen for antwoord in deel]
+
+
+async def _query_adrespunten(
     session: aiohttp.ClientSession,
     identificaties: List[str],
+    uitval: Bronuitval,
     *,
-    _depth: int = 0,
-) -> List[Dict[str, Any]]:
-    """Query BAG LV + KKG to obtain geometrie en beperkingen per verblijfsobject.
+    voortgang: Optional[Callable[[int], object]] = None,
+) -> _Adrespunten:
+    """Stap 1: vraag de BAG om het adrespunt van de verblijfsobjecten.
 
-    Stage 1 (BAG LV) failure splits on identificaties and restarts the full pipeline.
-    Stage 2 (KKG) failure splits on nummeraanduiding URIs, leaving BAG LV untouched.
+    Per request gaan er maximaal _MAX_PER_BAG_REQUEST verblijfsobjecten mee. Retries,
+    splitsen bij falen en overslaan bij een storing: zie Bronuitval.bevraag.
+
+    Args:
+        session (aiohttp.ClientSession): De sessie voor HTTP requests
+        identificaties (List[str]): De verblijfsobject ID's
+        uitval (Bronuitval): Hierin legt de BAG vast voor welke verblijfsobjecten
+            zij wel en geen antwoord gaf
+        voortgang (Optional[Callable[[int], object]]): Krijgt per afgehandelde groep
+            het aantal verblijfsobjecten, met of zonder antwoord; samen precies het
+            aantal identificaties
+
+    Returns:
+        _Adrespunten: Adrespunt per verblijfsobject ID dat in de BAG staat. Een ID
+            dat niet in de BAG staat is een geldig leeg antwoord.
     """
-    if not identificaties:
-        return []
 
-    try:
-        async with _get_semaphore(asyncio.get_running_loop()):
-            # -------------------------
-            # Stage 1 – BAG LV
-            # -------------------------
-            id_values = " ".join(
-                f'"{identificatie}"' for identificatie in identificaties
-            )
-            bag_query = _BAG_NUMMERAANDUIDING_QUERY_TEMPLATE.format(id_values=id_values)
-            bag_data = await _post_sparql_json(
-                session, _BAG_LV_ENDPOINT, bag_query, "BAG nummeraanduiding query"
-            )
-
-        bag_results: List[Dict[str, Any]] = []
-        if isinstance(bag_data, list):
-            bag_results = bag_data
-        elif isinstance(bag_data, dict):
-            bindings = bag_data.get("results", {}).get("bindings", [])
-            for b in bindings:
-                bag_results.append(
-                    {
-                        "voId": b.get("voId", {}).get("value", ""),
-                        "nummeraanduiding": b.get("nummeraanduiding", {}).get(
-                            "value", ""
-                        ),
-                    }
-                )
-    except Exception as e:
-        if (
-            not _is_rate_limited(e)
-            and len(identificaties) > MIN_BATCH_SIZE
-            and _depth < MAX_SPLIT_DEPTH
-        ):
-            mid = len(identificaties) // 2
-            logger.info(
-                "BAG nummeraanduiding query mislukt, splitsen in 2 batches van %d en %d IDs (depth %d)",
-                mid,
-                len(identificaties) - mid,
-                _depth + 1,
-            )
-            left = await _query_verblijfsobjecten(
-                session, identificaties[:mid], _depth=_depth + 1
-            )
-            right = await _query_verblijfsobjecten(
-                session, identificaties[mid:], _depth=_depth + 1
-            )
-            return left + right
-        logger.warning(
-            "BAG nummeraanduiding query definitief overgeslagen voor %d IDs",
-            len(identificaties),
+    async def vraag(ids: List[str]) -> List[Tuple[str, Tuple[float, float]]]:
+        filters = [_IDENTIFICATIE_FILTER_TEMPLATE.format(identificatie=i) for i in ids]
+        query = _BAG_VERBLIJFSOBJECTEN_QUERY_TEMPLATE.format(
+            # Een fes:Or vereist minimaal twee filters
+            identificatie_filter=filters[0]
+            if len(filters) == 1
+            else f"<fes:Or>{''.join(filters)}</fes:Or>"
         )
-        return []
-
-    if not bag_results:
-        # Geen geldige BAG koppelingen gevonden
-        return []
-
-    # Map Nummeraanduiding URI -> set van verblijfsobject IDs
-    na_to_vo_ids: Dict[str, List[str]] = {}
-    for row in bag_results:
-        vo_id = row.get("voId")
-        na_uri = row.get("nummeraanduiding")
-        if not vo_id or not na_uri:
-            continue
-        na_to_vo_ids.setdefault(na_uri, []).append(vo_id)
-
-    if not na_to_vo_ids:
-        return []
-
-    if _depth > 0:
-        logger.info(
-            "BAG nummeraanduiding query geslaagd na splitsing (depth %d)",
-            _depth,
+        data = await _post_wfs_json(
+            session, _BAG_ENDPOINT, query, "BAG verblijfsobjecten query"
         )
-    # -------------------------
-    # Stage 2 – KKG (own split-on-failure on nummeraanduiding URIs)
-    # -------------------------
-    return await _query_kkg(session, na_to_vo_ids)
+        return [
+            (
+                verblijfsobject["properties"]["identificatie"],
+                tuple(verblijfsobject["geometry"]["coordinates"][:2]),
+            )
+            for verblijfsobject in data["features"]
+        ]
+
+    async def groep(ids: List[str]) -> List[Tuple[str, Tuple[float, float]]]:
+        gevonden = await uitval.bevraag(BAG, ids, vraag)
+        if voortgang is not None:
+            voortgang(len(ids))
+        return gevonden
+
+    delen = await asyncio.gather(
+        *(groep(ids) for ids in _in_groepen(identificaties, _MAX_PER_BAG_REQUEST))
+    )
+    return dict(paar for deel in delen for paar in deel)
