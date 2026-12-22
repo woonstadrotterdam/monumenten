@@ -53,6 +53,7 @@ from monumenten._processing import (
     _bepaal_provinciale_monumenten,
     _get_beschermde_gezichten,
     _get_provinciegrenzen,
+    _lege_provinciale_monumenten,
     _bepaal_beschermde_gezichten,
     _bepaal_rijks_en_gemeentelijke_monumenten,
     _akte_nummers_frame,
@@ -145,6 +146,11 @@ async def test_query_sorteert_batches_ruimtelijk(empty_geodataframe):
         patch("monumenten._processing._query_adrespunten", return_value=adrespunten),
         patch("monumenten._processing._process_batch", side_effect=mock_process_batch),
         patch("monumenten._processing._QUERY_BATCH_GROOTTE", 2),
+        # De punten in Groningen liggen in de bounding box van Drenthe
+        patch(
+            "monumenten._processing._bepaal_provinciale_monumenten",
+            AsyncMock(return_value=_lege_provinciale_monumenten()),
+        ),
     ):
         async with aiohttp.ClientSession() as session:
             result, uitval = await _query(session, [*adrespunten, "onbekend"])
