@@ -22,14 +22,11 @@ Een volledige meting duurt ongeveer 5 minuten, of ongeveer 8 als er doorgemeten 
   Elke versie verwerkt van elke soort 25.000 adressen, verdeeld over 5 rondes.
 
 - **Hoe:** elke ronde draait in een eigen proces, via `MonumentenClient.process_from_list`. Het proces gebruikt een aiohttp-sessie die elk verzoek vastlegt.
-- **Tijd per verzoek:** per onderdeel telt de middelste waarde (mediaan), zodat losse uitschieters niet meetellen.
-
-  - **Kadaster:** de rekentijd op hun server, uit de header `server-timing`, dus zonder internetvertraging.
-  - **Alle andere onderdelen:** de tijd tot het hele antwoord binnen is.
+- **Tijd per verzoek:** per onderdeel telt de middelste waarde (mediaan), zodat losse uitschieters niet meetellen. De tijd loopt tot het hele antwoord binnen is, dus inclusief internetvertraging. PDOK geeft geen rekentijd van de server terug.
 
   Het ophalen van de beschermde gezichten bij het opstarten telt niet mee.
 
-- **Onderdelen:** Kadaster, BAG en RCE staan altijd in de tabel. Roept een versie nog een andere host aan, dan krijgt die ook een regel. Een leesbare naam en uitleg voor zo'n host staan in `BRONNEN` in `snelheid.py`; zonder die naam staat de hostnaam in de tabel.
+- **Onderdelen:** Kadaster (WKPB), BAG en RCE staan altijd in de tabel. Kadaster en BAG gebruiken allebei de host `service.pdok.nl`; het begin van het pad onderscheidt ze (`PDOK_ONDERDELEN` in `snelheid.py`). Roept een versie nog een andere host of dienst aan, dan krijgt die ook een regel. Een leesbare naam en uitleg staan in `BRONNEN` in `snelheid.py`; zonder die naam staat de hostnaam in de tabel.
 - **Verschil:** het verschil staat als percentage. De API's zijn niet op elk moment even snel, dus een verschil kan toeval zijn. Daarom berekent het script ook tussen welke waarden het echte verschil met 90% zekerheid ligt. Verzoeken uit dezelfde ronde lijken op elkaar, omdat de API op dat moment even snel of traag is. De berekening (een bootstrap) trekt daarom eerst rondes en pas daarbinnen verzoeken; anders wordt de marge te smal en volgen er vaker onterechte waarschuwingen.
 - **Oordeel per onderdeel:**
 
@@ -40,7 +37,7 @@ Een volledige meting duurt ongeveer 5 minuten, of ongeveer 8 als er doorgemeten 
   - 🆕 nieuw onderdeel: alleen de nieuwe versie roept deze host aan, dus er is niets om mee te vergelijken. De tabel toont wel hoe lang de verzoeken duren.
   - ➖ niet meer gebruikt: alleen de oude versie roept deze host aan.
 
-- **Tempo:** het script houdt alle rondes samen onder 50 Kadaster-verzoeken per minuut.
+- **Tempo:** het script start de rondes na elkaar, zonder eigen pauzes. De package beperkt zelf het aantal parallelle verzoeken. PDOK noemt geen limiet per minuut.
 
 ## Cache
 
@@ -48,9 +45,7 @@ De API's cachen antwoorden op exact dezelfde query, minstens 15 minuten. Ook een
 
 - **Eigen steekproef:** elke versie krijgt een eigen steekproef, bij elke run opnieuw getrokken.
 - **Willekeurige seed:** de seed komt nooit uit een commit of run-ID. Een herhaalde run zou anders dezelfde queries sturen.
-- **Controle:** het rapport telt verdachte treffers.
-  - Bij BAG en RCE: antwoorden met `x-t-cache: HIT`.
-  - Bij het Kadaster: verzoeken met een servertijd van hooguit 80 ms.
+- **Controle:** het rapport telt de antwoorden van RCE met `x-t-cache: HIT`. PDOK meldt niet of een antwoord uit de cache komt; daar helpt alleen de eigen steekproef.
 
 Eerdere runs kunnen adressen in de pool opwarmen, maar dat raakt beide versies even hard.
 

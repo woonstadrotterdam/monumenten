@@ -8,7 +8,6 @@ aiohttp-sessie met trace-hooks, meegegeven aan MonumentenClient.
 import argparse
 import asyncio
 import json
-import re
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,8 +16,6 @@ from typing import Any, Dict, List
 import aiohttp
 
 from monumenten import MonumentenClient
-
-_SERVER_TIMING_DUUR = re.compile(r"dur=([0-9.]+)")
 
 
 def _trace_config(verzoeken: List[Dict[str, Any]]) -> aiohttp.TraceConfig:
@@ -32,10 +29,10 @@ def _trace_config(verzoeken: List[Dict[str, Any]]) -> aiohttp.TraceConfig:
     ) -> None:
         ctx.verzoek = {
             "host": params.url.host,
+            "pad": params.url.path,
             "start_epoch": time.time(),
             "start": time.perf_counter(),
             "status": None,
-            "server_ms": None,
             "cache": None,
             "fout": None,
         }
@@ -48,12 +45,9 @@ def _trace_config(verzoeken: List[Dict[str, Any]]) -> aiohttp.TraceConfig:
     ) -> None:
         verzoek = ctx.verzoek
         verzoek["status"] = params.response.status
+        # na een redirect kan het antwoord van een andere host komen, bv. een aanmelding
+        verzoek["eind_host"] = params.response.url.host
         verzoek["eind"] = time.perf_counter()
-        server_timing = _SERVER_TIMING_DUUR.search(
-            params.response.headers.get("server-timing", "")
-        )
-        if server_timing:
-            verzoek["server_ms"] = float(server_timing.group(1))
         verzoek["cache"] = params.response.headers.get("x-t-cache")
 
     async def body_ontvangen(

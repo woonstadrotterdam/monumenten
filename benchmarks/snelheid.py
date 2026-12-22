@@ -1,8 +1,8 @@
 """Vergelijk de snelheid van twee versies van de package.
 
 Beide versies krijgen een eigen willekeurige steekproef uit dezelfde pools in
-benchmarks/pool, bij elke run opnieuw. De Kadaster-API cachet antwoorden op exact
-dezelfde query en versnelt adressen die kort daarvoor zijn opgevraagd; met eigen
+benchmarks/pool, bij elke run opnieuw. De API's cachen antwoorden op exact dezelfde
+query en versnellen adressen die kort daarvoor zijn opgevraagd; met eigen
 steekproeven profiteert geen van beide versies van de andere, en raken eerdere runs
 beide versies even hard.
 
@@ -25,10 +25,9 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Tuple
+from typing import Any, Dict, List, Tuple
 
 HIER = Path(__file__).resolve().parent
 REPO = HIER.parent
@@ -39,23 +38,40 @@ SETS = {
     "willekeurig": ("Willekeurig", "willekeurige adressen"),
     "monumentvlag": ("Monumenten", "monumenten"),
 }
-KKG_HOST = "data.kkg.kadaster.nl"
-BAG_HOST = "api.labs.kadaster.nl"
-RCE_HOST = "api.linkeddata.cultureelerfgoed.nl"
+PDOK_HOST = "service.pdok.nl"
+# Op PDOK delen meer onderdelen één host; het begin van het pad onderscheidt ze.
+PDOK_ONDERDELEN = {
+    "/kadaster/brk-publiekrechtelijke-beperkingen-wkpb/": "pdok-wkpb",
+    "/kadaster/bag/": "pdok-bag",
+    "/kadaster/bestuurlijkegebieden/": "pdok-provinciegrenzen",
+}
+WKPB = "pdok-wkpb"
+BAG = "pdok-bag"
+RCE = "api.linkeddata.cultureelerfgoed.nl"
 PROVINCIES_UITLEG = (
     "De provincies leveren de vlakken van hun provinciale monumenten. De package haalt "
     "die per ronde in een paar grote pagina's op, los van de adressen."
 )
-# host -> (naam in de tabel, naam in een zin, uitleg in het rapport)
+# onderdeel -> (naam in de tabel, naam in een zin, uitleg in het rapport)
 BRONNEN = {
-    KKG_HOST: (
-        "Kadaster: ligging en beperkingen",
+    WKPB: (
+        "Kadaster: beperkingen (WKPB)",
         "Kadaster",
-        "Het Kadaster zoekt waar het adres ligt en welke beperkingen, zoals een "
-        "monumentstatus, erop rusten.",
+        "Het Kadaster zoekt via PDOK welke beperkingen, zoals een monumentstatus, op "
+        "het adrespunt rusten.",
     ),
-    BAG_HOST: ("BAG: adressen", "BAG", "BAG zoekt bij elk verblijfsobject het adres."),
-    RCE_HOST: ("RCE: rijksmonumenten", "RCE", "RCE zoekt de rijksmonumenten."),
+    BAG: (
+        "BAG: adrespunten",
+        "BAG",
+        "BAG zoekt via PDOK bij elk verblijfsobject het adrespunt.",
+    ),
+    RCE: ("RCE: rijksmonumenten", "RCE", "RCE zoekt de rijksmonumenten."),
+    "pdok-provinciegrenzen": (
+        "PDOK: provinciegrenzen",
+        "de provinciegrenzen",
+        "PDOK levert per ronde één keer de grenzen van de provincies, los van de "
+        "adressen.",
+    ),
     "geoservices.noord-holland.nl": (
         "Noord-Holland: provinciale monumenten",
         "Noord-Holland",
@@ -68,11 +84,8 @@ BRONNEN = {
     ),
 }
 # deze onderdelen staan altijd in de tabel, ook als er geen metingen zijn
-VASTE_BRONNEN = (KKG_HOST, BAG_HOST, RCE_HOST)
+VASTE_BRONNEN = (WKPB, BAG, RCE)
 
-KKG_PER_MINUUT = 50  # onder de limiet van het Kadaster (60) en van de package (55)
-BATCH_GROOTTE = 500  # alleen om het aantal Kadaster-verzoeken per ronde te schatten
-KKG_TREFFER_MS = 80  # servertijd waaronder een antwoord vermoedelijk uit de cache komt
 DREMPEL = 0.20  # verschil vanaf waar een onderdeel trager of sneller heet
 TRAGER = "⚠️ trager"
 MOGELIJK_TRAGER = "❔ mogelijk trager"
@@ -144,16 +157,13 @@ def _trek_steekproeven(
     return steekproeven
 
 
-def _wacht_op_kadaster(kkg_starts: Deque[float], verwacht: int) -> None:
-    """Wacht tot de volgende ronde past binnen het aantal Kadaster-verzoeken per minuut."""
-    verwacht = min(verwacht, KKG_PER_MINUUT)
-    while True:
-        nu = time.time()
-        while kkg_starts and kkg_starts[0] <= nu - 60:
-            kkg_starts.popleft()
-        if len(kkg_starts) + verwacht <= KKG_PER_MINUUT:
-            return
-        time.sleep(kkg_starts[0] + 60 - nu + 0.1)
+def _onderdeel(verzoek: Dict[str, Any]) -> str:
+    """Het onderdeel van een verzoek: de host, of bij PDOK de dienst achter de host."""
+    if verzoek["host"] == PDOK_HOST:
+        for begin, onderdeel in PDOK_ONDERDELEN.items():
+            if verzoek.get("pad", "").startswith(begin):
+                return onderdeel
+    return str(verzoek["host"])
 
 
 def _meet_ronde(versie: Versie, ids: List[str], tmp: Path) -> Dict[str, Any]:
@@ -184,24 +194,38 @@ def _meet_ronde(versie: Versie, ids: List[str], tmp: Path) -> Dict[str, Any]:
             "verzoeken": [],
         }
     resultaat: Dict[str, Any] = json.loads(uit_pad.read_text())
+    for verzoek in resultaat["verzoeken"]:
+        verzoek["onderdeel"] = _onderdeel(verzoek)
     return resultaat
+
+
+def _gelukt(verzoek: Dict[str, Any]) -> bool:
+    """Of een verzoek een antwoord kreeg van de host die het vroeg.
+
+    Een redirect naar een andere host, zoals een aanmelding, telt als mislukt.
+    """
+    return (
+        verzoek["status"] == 200
+        and not verzoek["fout"]
+        and verzoek.get("eind_host", verzoek["host"]) == verzoek["host"]
+    )
 
 
 def _meetverzoeken(ronde: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Geef de verzoeken van de batches, zonder de verzoeken bij het opstarten.
 
     Voordat de batches starten haalt de package de beschermde gezichten op bij RCE.
-    Die verzoeken zijn klaar voordat het eerste verzoek naar het Kadaster begint.
+    Die verzoeken zijn klaar voordat het eerste verzoek naar de BAG begint.
     """
     verzoeken: List[Dict[str, Any]] = ronde["verzoeken"]
     eerste_batch = min(
-        (v["start_epoch"] for v in verzoeken if v["host"] != RCE_HOST),
+        (v["start_epoch"] for v in verzoeken if v["onderdeel"] != RCE),
         default=float("inf"),
     )
     return [
         v
         for v in verzoeken
-        if v["host"] != RCE_HOST
+        if v["onderdeel"] != RCE
         or (
             v["duur_ms"] is not None
             and v["start_epoch"] + v["duur_ms"] / 1000 > eerste_batch
@@ -209,34 +233,34 @@ def _meetverzoeken(ronde: Dict[str, Any]) -> List[Dict[str, Any]]:
     ]
 
 
-def _bron(host: str) -> Tuple[str, str, str]:
-    """Namen en uitleg van een host, ook als de benchmark de host nog niet kent."""
+def _bron(onderdeel: str) -> Tuple[str, str, str]:
+    """Namen en uitleg van een onderdeel, ook als de benchmark het nog niet kent."""
     return BRONNEN.get(
-        host,
+        onderdeel,
         (
-            host,
-            host,
+            onderdeel,
+            onderdeel,
             "Een onderdeel zonder naam is een host die de benchmark nog niet kent; "
             "voeg een naam toe aan `BRONNEN` in `benchmarks/snelheid.py`.",
         ),
     )
 
 
-def _hosts(resultaten: List[Dict[str, Any]]) -> List[str]:
-    """De vaste onderdelen, plus elke andere host die een van de versies aanroept."""
-    gezien = {v["host"] for r in resultaten for v in _meetverzoeken(r)}
+def _onderdelen(resultaten: List[Dict[str, Any]]) -> List[str]:
+    """De vaste onderdelen, plus elk ander onderdeel dat een van de versies aanroept."""
+    gezien = {v["onderdeel"] for r in resultaten for v in _meetverzoeken(r)}
     return [h for h in BRONNEN if h in VASTE_BRONNEN or h in gezien] + sorted(
         gezien - BRONNEN.keys()
     )
 
 
-def _waarden(rondes: List[Dict[str, Any]], host: str) -> List[float]:
+def _waarden(rondes: List[Dict[str, Any]], onderdeel: str) -> List[float]:
     waarden = []
     for ronde in rondes:
         for v in _meetverzoeken(ronde):
-            if v["host"] != host or v["status"] != 200 or v["fout"]:
+            if v["onderdeel"] != onderdeel or not _gelukt(v):
                 continue
-            waarde = v["server_ms"] if host == KKG_HOST else v["duur_ms"]
+            waarde = v["duur_ms"]
             if waarde is not None:
                 waarden.append(waarde)
     return waarden
@@ -297,42 +321,46 @@ def _beoordeel(
 ) -> List[Dict[str, Any]]:
     """Vergelijk per set en per onderdeel de basis met de kandidaat.
 
-    Roept maar één versie een host aan, dan is er niets te vergelijken: het oordeel is
+    Roept maar één versie een onderdeel aan, dan is er niets te vergelijken: het oordeel is
     dan NIEUW of NIET_MEER.
     """
     uitkomsten = []
-    hosts = _hosts(resultaten)
+    onderdelen = _onderdelen(resultaten)
     for set_ in SETS:
-        for host in hosts:
+        for onderdeel in onderdelen:
             rondes_b, rondes_k = (
                 [r for r in resultaten if r["set"] == set_ and r["versie"] == v.naam]
                 for v in versies
             )
             aangeroepen_b, aangeroepen_k = (
-                any(v["host"] == host for r in rondes for v in _meetverzoeken(r))
+                any(
+                    v["onderdeel"] == onderdeel
+                    for r in rondes
+                    for v in _meetverzoeken(r)
+                )
                 for rondes in (rondes_b, rondes_k)
             )
-            if not (aangeroepen_b or aangeroepen_k or host in VASTE_BRONNEN):
+            if not (aangeroepen_b or aangeroepen_k or onderdeel in VASTE_BRONNEN):
                 continue
             # per versie een lijst met de waarden van elke ronde
             b, k = (
                 [
                     waarden
                     for r in rondes
-                    for waarden in [_waarden([r], host)]
+                    for waarden in [_waarden([r], onderdeel)]
                     if waarden
                 ]
                 for rondes in (rondes_b, rondes_k)
             )
             uitkomst: Dict[str, Any] = {
                 "set": set_,
-                "host": host,
+                "onderdeel": onderdeel,
                 "b": [x for r in b for x in r],
                 "k": [x for r in k for x in r],
             }
             if b and k:
                 # eigen rng per regel: doormeten bij de ene set verandert de andere niet
-                rng = random.Random(f"{seed}-{set_}-{host}")
+                rng = random.Random(f"{seed}-{set_}-{onderdeel}")
                 verhouding, laag, hoog = _verhouding(b, k, rng)
                 uitkomst.update(
                     verhouding=verhouding,
@@ -370,7 +398,7 @@ def _rapport(
     uitleg: Dict[str, None] = {}  # geordende set
     for u in _beoordeel(versies, resultaten, seed):
         set_kolom, set_zin = SETS[u["set"]]
-        bron_kolom, bron_zin, bron_uitleg = _bron(u["host"])
+        bron_kolom, bron_zin, bron_uitleg = _bron(u["onderdeel"])
         aantallen.update(len(w) for w in (u["b"], u["k"]) if w)
         uitleg[bron_uitleg] = None
         if "oordeel" not in u:
@@ -450,32 +478,19 @@ def _rapport(
         return f"{basis.naam} {tel[basis.naam]}, {kandidaat.naam} {tel[kandidaat.naam]}"
 
     cache: Dict[str, int] = {}
-    kkg_snel: Dict[str, int] = {}
     mislukt: Dict[str, int] = {}
     for versie in versies:
         eigen = [r for r in resultaten if r["versie"] == versie.naam]
         meet = [v for r in eigen for v in _meetverzoeken(r)]
         cache[versie.naam] = sum(v["cache"] == "HIT" for v in meet)
-        kkg_snel[versie.naam] = sum(
-            v["host"] == KKG_HOST
-            and v["server_ms"] is not None
-            and v["server_ms"] <= KKG_TREFFER_MS
-            for v in meet
-        )
         mislukt[versie.naam] = sum(
-            bool(v["fout"]) or v["status"] != 200 for r in eigen for v in r["verzoeken"]
+            not _gelukt(v) for r in eigen for v in r["verzoeken"]
         )
     problemen = []
     if sum(cache.values()):
         problemen.append(
-            f"{sum(cache.values())} antwoorden van BAG of RCE kwamen uit de cache "
+            f"{sum(cache.values())} antwoorden van RCE kwamen uit de cache "
             f"({per_versie(cache)}). Zo'n antwoord is sneller dan normaal."
-        )
-    if sum(kkg_snel.values()):
-        problemen.append(
-            f"{sum(kkg_snel.values())} antwoorden van het Kadaster waren zo snel "
-            f"(hooguit {KKG_TREFFER_MS} ms) dat ze waarschijnlijk uit de cache kwamen "
-            f"({per_versie(kkg_snel)})."
         )
     if sum(mislukt.values()):
         problemen.append(
@@ -495,8 +510,9 @@ def _rapport(
         ]
     else:
         betrouwbaarheid = [
-            "✅ De meting is betrouwbaar: geen antwoorden uit de cache en geen "
-            "mislukte verzoeken."
+            "✅ De meting is betrouwbaar: geen antwoorden uit de cache van RCE en "
+            "geen mislukte verzoeken. PDOK meldt niet of een antwoord uit de cache "
+            "komt."
         ]
 
     n = (
@@ -548,8 +564,8 @@ def _rapport(
         "",
         f"- **{basis.naam} en {kandidaat.naam}:** hoe lang één verzoek aan de API typisch "
         f"duurt. Per versie en per onderdeel zijn {n} verzoeken gemeten; de tabel toont "
-        "de middelste waarde, zodat losse uitschieters niet meetellen. Bij het Kadaster "
-        "is dat de rekentijd op hun server, zonder internetvertraging.",
+        "de middelste waarde, zodat losse uitschieters niet meetellen. Het is de tijd "
+        "tot het hele antwoord binnen is, dus inclusief internetvertraging.",
         f"- **Verschil:** hoeveel langer (+) of korter (−) {kandidaat.naam} er typisch "
         "over doet. De API's zijn niet op elk moment even snel, dus een verschil kan "
         "toeval zijn. Klein eronder staat tussen welke waarden het echte verschil met "
@@ -588,7 +604,6 @@ def _meet(
     rondes: range,
     ronde_grootte: int,
     tmp: Path,
-    kkg_starts: Deque[float],
     resultaten: List[Dict[str, Any]],
 ) -> None:
     """Meet de rondes, om en om per set en per versie, en voeg ze toe aan de resultaten."""
@@ -601,13 +616,7 @@ def _meet(
                 ids = steekproeven[set_][v][
                     ronde * ronde_grootte : (ronde + 1) * ronde_grootte
                 ]
-                _wacht_op_kadaster(kkg_starts, -(-len(ids) // BATCH_GROOTTE))
                 resultaat = _meet_ronde(versies[v], ids, tmp)
-                kkg_starts.extend(
-                    r["start_epoch"]
-                    for r in resultaat["verzoeken"]
-                    if r["host"] == KKG_HOST
-                )
                 resultaten.append(
                     {
                         "set": set_,
@@ -667,7 +676,6 @@ def main() -> None:
                 _installeer(args.namen[1], args.kandidaat, mappen[1], args.python),
             )
             resultaten: List[Dict[str, Any]] = []
-            kkg_starts: Deque[float] = deque()
             _meet(
                 versies,
                 steekproeven,
@@ -675,7 +683,6 @@ def main() -> None:
                 range(args.rondes),
                 ronde_grootte,
                 tmp,
-                kkg_starts,
                 resultaten,
             )
             # Bij twijfel nog eens zoveel meten, met nieuwe adressen
@@ -696,7 +703,6 @@ def main() -> None:
                     range(args.rondes, 2 * args.rondes),
                     ronde_grootte,
                     tmp,
-                    kkg_starts,
                     resultaten,
                 )
         finally:
