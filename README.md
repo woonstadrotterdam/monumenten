@@ -380,3 +380,16 @@ Keuzes en beperkingen:
 <!-- snippet-end -->
 
 Zie [readthedocs](https://monumenten.readthedocs.io/nl/latest/tutorial/).
+
+## Bijdragen
+
+Installeer de ontwikkelomgeving en draai de tests met [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv sync --all-extras
+uv run pytest -m "not live"
+```
+
+Tests die echte externe API's aanroepen (Kadaster, RCE, de provincies en PDOK) hebben de marker `live`. Met `-m "not live"` draai je alleen de offline tests; die hebben geen netwerk nodig en blijven groen als een bron plat ligt. `uv run pytest` zonder `-m` draait alles, ook de live tests.
+
+De workflow `CICD` draait bij pull requests en pushes naar `main` alleen de offline tests. De workflow `Live tests` draait dagelijks de live tests en vangt zo wijzigingen of storingen aan de kant van de bronnen. Je kunt die workflow ook handmatig starten, bijvoorbeeld om na een storing te controleren of een bron weer werkt. Geef een nieuwe test die het netwerk gebruikt de marker `@pytest.mark.live`.

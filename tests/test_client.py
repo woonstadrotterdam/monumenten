@@ -1,3 +1,10 @@
+"""Tests van MonumentenClient.
+
+Tests met ``@pytest.mark.live`` doen echte netwerkaanroepen naar Kadaster, RCE en
+PDOK. De workflow ``Live tests`` draait ze dagelijks; ``CICD`` draait ze niet
+(``pytest -m "not live"``). De andere tests mocken de API-laag.
+"""
+
 import itertools
 import warnings
 from contextlib import contextmanager
@@ -24,6 +31,7 @@ async def client():
         yield client
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_rijksmonument_nummer_is_numeriek_laagste(client: MonumentenClient):
     """#70: de RCE noemt het adres van de Hervormde kerk in Pietersbierum bij
@@ -34,6 +42,7 @@ async def test_rijksmonument_nummer_is_numeriek_laagste(client: MonumentenClient
     assert result["0070010000340109"]["rijksmonument_nummer"] == "8644"
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_rce_koppeling_met_situering_telt_niet(client: MonumentenClient):
     """De RCE koppelt een verblijfsobject soms met een situering ("bij" of
@@ -62,6 +71,7 @@ async def test_rce_koppeling_met_situering_telt_niet(client: MonumentenClient):
     assert result[crackstate_heerenveen]["rijksmonument_nummer"] == "21169"
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_process_from_list(client: MonumentenClient):
     bag_verblijfsobject_ids = [
@@ -164,6 +174,7 @@ async def test_process_from_list(client: MonumentenClient):
     assert result["0599010000341377"]["rijksmonument_voorbescherming"] is False
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_process_from_list_vera(client: MonumentenClient):
     bag_verblijfsobject_ids = [
@@ -223,6 +234,7 @@ async def test_process_from_list_vera(client: MonumentenClient):
     assert result["0599010000341377"][0]["bron"] == ["Kadaster"]
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_process_from_df(client: MonumentenClient):
     input_df = pd.DataFrame(
@@ -328,6 +340,7 @@ async def test_process_from_list_invalid_ids(client: MonumentenClient):
             )
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_process_from_df_invalid_ids_warning_and_filtering(
     client: MonumentenClient,
@@ -359,6 +372,7 @@ async def test_process_from_df_invalid_ids_warning_and_filtering(
     assert result.iloc[0]["bag_verblijfsobject_id"] == "0599010000486642"
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_process_from_list_duplicate_handling(client: MonumentenClient):
     bag_verblijfsobject_ids = [
@@ -393,6 +407,7 @@ async def test_process_from_list_duplicate_handling(client: MonumentenClient):
     )
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_process_from_list_duplicate_handling_vera(client: MonumentenClient):
     bag_verblijfsobject_ids = [
@@ -427,6 +442,7 @@ async def test_process_from_list_duplicate_handling_vera(client: MonumentenClien
     assert beschermd_gezicht_found
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_process_from_df_duplicate_handling(client: MonumentenClient):
     input_df = pd.DataFrame(
@@ -457,6 +473,7 @@ async def test_process_from_df_duplicate_handling(client: MonumentenClient):
     assert "Leidschendam" in row["rijksbeschermd_gezicht_naam"]
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_process_from_list_multiple_beschermd_gezichten(client: MonumentenClient):
     """Test verblijfsobject met meerdere beschermde gezichten en gemeentelijk monument."""
@@ -490,6 +507,7 @@ async def test_process_from_list_multiple_beschermd_gezichten(client: Monumenten
     )
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_process_from_list_multiple_beschermd_gezichten_vera(
     client: MonumentenClient,
@@ -523,6 +541,7 @@ async def test_process_from_list_multiple_beschermd_gezichten_vera(
     assert gemeentelijk_monument_found
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_process_from_df_multiple_beschermd_gezichten(client: MonumentenClient):
     """Test DataFrame output voor verblijfsobject met meerdere beschermde gezichten."""
@@ -926,6 +945,7 @@ async def test_provincie_bereikbaar_geen_waarschuwing(client: MonumentenClient):
     assert bool(result.iloc[0]["provinciaal_monument"]) is False
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_process_from_list_beperkingsgebied_bevat_adrespunt(
     client: MonumentenClient,
@@ -967,6 +987,7 @@ async def test_process_from_list_beperkingsgebied_bevat_adrespunt(
         assert result[vbo_id]["gemeentelijk_monument"] is True, vbo_id
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_process_from_list_adrespunten_op_een_lijn(client: MonumentenClient):
     """Adrespunten die exact op één verticale lijn liggen krijgen hun beperking.

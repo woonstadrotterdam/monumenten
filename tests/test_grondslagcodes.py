@@ -71,6 +71,7 @@ def test_grondslagcode_filter_met_een_code_zonder_or():
     assert _grondslagcode_filter(["EWE", "GWA"]).startswith("<fes:Or>")
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 @pytest.mark.parametrize("laag", _LAGEN)
 async def test_brk_pb_heeft_geen_onbekende_erfgoedcodes(laag: str):

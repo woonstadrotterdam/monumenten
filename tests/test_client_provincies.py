@@ -19,6 +19,7 @@ async def client():
         yield client
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_process_from_list_provinciaal_monument(client: MonumentenClient):
     """Provinciale monumenten komen uit de service van Noord-Holland."""
@@ -46,6 +47,7 @@ async def test_process_from_list_provinciaal_monument(client: MonumentenClient):
     assert vera["0412010000582900"] == []
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_process_from_df_provinciaal_monument(client: MonumentenClient):
     input_df = pd.DataFrame(
@@ -75,6 +77,7 @@ async def test_process_from_df_provinciaal_monument(client: MonumentenClient):
     assert bool(result.iloc[1]["rijksmonument"]) is True
 
 
+@pytest.mark.live
 @pytest.mark.skip(
     reason="Kaartportaal Drenthe vraagt een Microsoft-aanmelding, zie #77"
 )
@@ -96,6 +99,7 @@ async def test_process_from_list_provinciaal_monument_drenthe(
     assert vera[ROLDE] == [{"code": "PRO", "naam": "Provinciaal monument"}]
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_provinciegrenzen_pdok():
     """De grenzen van PDOK leggen adrespunten (RD) in de juiste provincie."""
