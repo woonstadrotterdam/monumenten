@@ -2,7 +2,7 @@
 
 Tests met ``@pytest.mark.live`` doen echte netwerkaanroepen naar Kadaster, RCE en
 PDOK. PR's en pushes draaien ze niet (``pytest -m "not live"``); de dagelijkse
-geplande CI-run wel. De andere tests mocken de API-laag.
+geplande CI-run en een handmatige run wel. De andere tests mocken de API-laag.
 """
 
 import itertools

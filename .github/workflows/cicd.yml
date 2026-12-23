@@ -3,8 +3,9 @@ name: CICD
 on:
   workflow_dispatch:
   schedule:
-    # Dagelijks om 08:30 Nederlandse tijd: alleen deze run draait ook de tests met
-    # marker `live`, die de echte API's bevragen. Dit vangt wijzigingen aan hun kant.
+    # Dagelijks om 08:30 Nederlandse tijd: deze run draait ook de tests met marker
+    # `live`, die de echte API's bevragen. Dit vangt wijzigingen aan hun kant. Een
+    # handmatige run doet hetzelfde, bijvoorbeeld na een storing bij een bron.
     - cron: "30 8 * * *"
       timezone: "Europe/Amsterdam"
   push:
@@ -18,8 +19,9 @@ jobs:
 
     strategy:
       matrix:
-        # De dagelijkse run test de externe API's, niet onze code: één versie volstaat.
-        python-version: ${{ github.event_name == 'schedule' && fromJSON('["3.13"]') || fromJSON('["3.11", "3.12", "3.13", "3.14"]') }}
+        # De geplande en de handmatige run testen de externe API's, niet onze code: één
+        # versie volstaat.
+        python-version: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["3.13"]') || fromJSON('["3.11", "3.12", "3.13", "3.14"]') }}
 
     steps:
       - uses: actions/checkout@v4
@@ -30,7 +32,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Cache pre-commit environment
-        if: github.event_name != 'schedule'
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         uses: actions/cache@v4
         with:
           path: |
@@ -49,19 +51,20 @@ jobs:
           PYTHONPATH: src # Ensure src is in the PYTHONPATH
 
       - name: Run pre-commit hooks
-        if: github.event_name != 'schedule'
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         run: pre-commit run --all-files
 
       # PR's en pushes draaien alleen de offline tests, zodat een storing bij een
-      # externe bron de CI niet blokkeert. De geplande run draait alles, ook `live`.
+      # externe bron de CI niet blokkeert. De geplande en de handmatige run draaien
+      # alles, ook `live`.
       - name: Run pytest (offline)
-        if: github.event_name != 'schedule'
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         env:
           PYTHONPATH: src # Ensure src is in the PYTHONPATH
         run: python -m pytest -m "not live"
 
       - name: Run pytest (inclusief live API's)
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         env:
           PYTHONPATH: src # Ensure src is in the PYTHONPATH
         run: python -m pytest
