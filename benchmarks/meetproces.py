@@ -48,6 +48,7 @@ def _trace_config(verzoeken: List[Dict[str, Any]]) -> aiohttp.TraceConfig:
         verzoek["status"] = params.response.status
         # na een redirect kan het antwoord van een andere host komen, bv. een aanmelding
         verzoek["eind_host"] = params.response.url.host
+        # voorlopig: body_ontvangen overschrijft dit als de body binnen is
         verzoek["eind"] = time.perf_counter()
         verzoek["cache"] = params.response.headers.get("x-t-cache")
 
