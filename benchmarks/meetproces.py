@@ -51,15 +51,13 @@ def _trace_config(verzoeken: List[Dict[str, Any]]) -> aiohttp.TraceConfig:
         verzoek["eind"] = time.perf_counter()
         verzoek["cache"] = params.response.headers.get("x-t-cache")
 
-    async def body_ontvangen(
-        _: aiohttp.ClientSession,
-        ctx: SimpleNamespace,
-        params: aiohttp.TraceResponseChunkReceivedParams,
-    ) -> None:
-        # aiohttp meldt dit pas als de hele body binnen is; breekt het lezen af, dan
-        # komt deze melding niet
-        ctx.verzoek["eind"] = time.perf_counter()
-        ctx.verzoek["body"] = True
+        def body_ontvangen() -> None:
+            verzoek["eind"] = time.perf_counter()
+            verzoek["body"] = True
+
+        # Dit gaat af als het einde van de body binnenkomt, hoe de package het antwoord
+        # ook leest (json(), read() of iter_chunked()). Breekt de body af, dan niet.
+        params.response.content.on_eof(body_ontvangen)
 
     async def uitzondering(
         _: aiohttp.ClientSession,
@@ -71,7 +69,6 @@ def _trace_config(verzoeken: List[Dict[str, Any]]) -> aiohttp.TraceConfig:
 
     trace.on_request_start.append(start)
     trace.on_request_end.append(einde)
-    trace.on_response_chunk_received.append(body_ontvangen)
     trace.on_request_exception.append(uitzondering)
     return trace
 

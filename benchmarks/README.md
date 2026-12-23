@@ -10,7 +10,7 @@ python benchmarks/snelheid.py --basis origin/main --kandidaat HEAD
 
 Daarvoor zijn git en [uv](https://docs.astral.sh/uv/) nodig. Het script zet beide refs in een tijdelijke worktree, installeert ze met `uv sync --frozen` en meet ze om en om. Alleen gecommitte wijzigingen tellen mee.
 
-Een volledige meting duurt ongeveer 5 minuten, of ongeveer 8 als er doorgemeten wordt (zie hieronder). Met `--adressen 1000 --rondes 1` is het in ruim een minuut klaar.
+Een volledige meting duurt ongeveer 9 minuten. Wordt er doorgemeten (zie hieronder), dan komt daar 4 tot 9 minuten bij. Met `--adressen 1000 --rondes 1` is het in ruim een minuut klaar.
 
 ## Wat er gemeten wordt
 
